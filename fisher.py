@@ -27,8 +27,8 @@ class Fisher:
     }
     DEADZONE      = 10
     LOOP_INTERVAL = 0.04
-    FIGHT_TIMEOUT = 35
-    WAITING_TIMEOUT = 10
+    FIGHT_TIMEOUT = 50
+    WAITING_TIMEOUT = 15
 
     def __init__(self, hwnd, templates_dir, threshold=0.75,capture_method='printwindow'):
         self.hwnd = hwnd
@@ -314,7 +314,7 @@ class Fisher:
         self.done = True
 
     def _handle_success(self, screenshot):
-        time.sleep(0.5)
+        time.sleep(0.2)
         self.controller.press_key(VK_ESC, hold_ms=50)
         self.state = self.STATE_READY
         self.done = True

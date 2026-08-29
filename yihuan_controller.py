@@ -56,18 +56,22 @@ class YihuanController:
     # ========== 输入操作（每次操作前强化伪激活） ==========
     def press_key(self, vk_code, hold_ms=50):
         self.fake_activate()
+        time.sleep(0.1)
         Keyboard.press_key(self.hwnd, vk_code, method='message', hold_ms=hold_ms)
 
     def key_down(self, vk_code):
         self.fake_activate()
+        time.sleep(0.1)
         win32gui.SendMessage(self.hwnd, win32con.WM_KEYDOWN, vk_code, 0)
 
     def key_up(self, vk_code):
         self.fake_activate()
+        time.sleep(0.1)
         win32gui.SendMessage(self.hwnd, win32con.WM_KEYUP, vk_code, 0)
 
     def click(self, x, y):
         """后台鼠标点击（客户区坐标）"""
         from input import Mouse
         self.fake_activate()
+        time.sleep(0.1)
         Mouse.click_client(self.hwnd, x, y, method='message')
