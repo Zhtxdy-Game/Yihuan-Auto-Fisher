@@ -155,9 +155,10 @@ class Fisher:
         return list(self.profile.rect(self.FIGHT_REGION_BASE))
 
     def _handle_ready(self, screenshot):
-        # ready 图标在不同版本/分辨率下尺寸有偏差，保留多尺度搜索（原来就是靠它才命中）
+        # 模板已按当前分辨率缩放，只需小范围容差；实机 UI 尺寸会有几个百分点的浮动
         success, loc, scale, conf = find_template(
-            screenshot, self.templates_mat['ready'], threshold=self.threshold
+            screenshot, self.templates_mat['ready'],
+            scales=[0.9, 1.0, 1.1], threshold=self.threshold
         )
         if success:
             for _ in range(3):
@@ -170,7 +171,8 @@ class Fisher:
             self._wait_start = time.time()
 
         success, loc, scale, conf = find_template(
-            screenshot, self.templates_mat['biting'], threshold=self.threshold
+            screenshot, self.templates_mat['biting'],
+            scales=[0.9, 1.0, 1.1], threshold=self.threshold
         )
         if success:
             for _ in range(3):
