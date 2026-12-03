@@ -31,9 +31,10 @@ python main.py
 ## 目录结构
 ```
 main.py            程序入口
-core/              核心能力：截图、视觉识别、输入注入、窗口工具
+core/              核心能力：截图、视觉识别、输入注入、窗口工具、分辨率换算
 game/yihuan/       异环适配：钓鱼状态机、伪激活控制器
 ui/                界面
+tools/             调试工具（probe.py 用于校准进度条位置）
 templates/         图像模板资源
 ```
 

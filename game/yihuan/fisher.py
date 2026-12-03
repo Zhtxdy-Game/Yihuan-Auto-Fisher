@@ -1,7 +1,8 @@
 import time
-import os
-import cv2
+
+from core.scaling import ScaleProfile
 from core.screencap import capture
+from core.templates import TemplateSet
 from core.vision import find_template, match_template_multi_scale
 from core.winutil import get_window_client_size
 from game.yihuan.controller import YihuanController
@@ -19,11 +20,12 @@ class Fisher:
     STATE_FIGHTING = "fighting"
     STATE_SUCCESS  = "success"
 
-    # 各分辨率对应的溜鱼区域 [x, y, width, height]
-    # 1280x720 的值需根据实际画面微调
+    # 溜鱼区域 [x, y, width, height]，键为锚点缩放倍率
+    # 1.0 -> 1280x720，1.5 -> 1920x1080，两个值均为实机校准结果
+    # 其他分辨率按最近锚点等比换算（见 _fight_region）
     FIGHT_REGIONS = {
-        "1920x1080": [600, 90, 750, 40],
-        "1280x720":  [400, 65, 500, 30],
+        1.0: [400, 65, 500, 30],
+        1.5: [600, 90, 750, 40],
     }
     DEADZONE      = 10
     LOOP_INTERVAL = 0.02
@@ -53,40 +55,19 @@ class Fisher:
                 print("[警告] dxcam 未安装，自动切换为 printwindow")
                 self.capture_method = 'printwindow'
 
-        # ========== 分辨率检测 ==========
-        w, h = get_window_client_size(hwnd)
-        self.resolution = f"{w}x{h}"
-        print(f"[Fisher] 检测到游戏分辨率: {self.resolution}")
+        # ========== 分辨率检测与模板加载 ==========
+        client_width, client_height = get_window_client_size(hwnd)
+        self.profile = ScaleProfile(client_width, client_height)
+        self.resolution = self.profile.label
+        print(
+            f"[Fisher] 检测到游戏分辨率: {self.resolution}"
+            f"（缩放 {self.profile.scale:.2f}x）"
+        )
 
-        if self.resolution not in self.FIGHT_REGIONS:
-            raise RuntimeError(
-                f"不支持的分辨率 {self.resolution}，"
-                f"请使用 {list(self.FIGHT_REGIONS.keys())} 之一"
-            )
-        # =================================
-
-        # 预加载对应分辨率的模板
-        self.templates_mat = {}
-        template_names = ['ready', 'biting', 'slider', 'bar_left', 'bar_right', 'success', 'escape']
-        for name in template_names:
-            # 带分辨率后缀，如 Auto_Fish_Ready_1920x1080.png
-            path = os.path.join(
-                templates_dir,
-                f'Auto_Fish_{name.capitalize()}_{self.resolution}.png'
-            )
-            if os.path.exists(path):
-                img = cv2.imread(path)
-                if img is not None:
-                    self.templates_mat[name] = img
-                else:
-                    print(f"警告：无法读取模板 {path}")
-            else:
-                print(f"警告：模板文件不存在 {path}")
-
-        required = ['ready', 'biting', 'slider', 'bar_left', 'bar_right']
-        for name in required:
-            if name not in self.templates_mat:
-                raise RuntimeError(f"缺少必需模板 {name} ({self.resolution})")
+        self.templates_mat = TemplateSet(templates_dir, self.profile).load_all(
+            required=['ready', 'biting', 'slider', 'bar_left', 'bar_right']
+        )
+        # =========================================
 
     def stop(self):
         """请求停止当前流程（线程安全）"""
@@ -162,6 +143,17 @@ class Fisher:
     def is_running(self):
         return self._running
 
+    def _fight_region(self):
+        """按当前缩放倍率取溜鱼区域：以最近的锚点分辨率为基准等比换算"""
+        _, base_rect, ratio = self.profile.pick_anchor(self.FIGHT_REGIONS)
+        x, y, w, h = base_rect
+        return [
+            int(round(x * ratio)),
+            int(round(y * ratio)),
+            int(round(w * ratio)),
+            int(round(h * ratio)),
+        ]
+
     def _handle_ready(self, screenshot):
         success, loc, scale, conf = find_template(
             screenshot, self.templates_mat['ready'], threshold=self.threshold
@@ -204,15 +196,9 @@ class Fisher:
         self._current_key = None
         frame_count = 0
 
-        # ========== 使用当前分辨率对应的 FIGHT_REGION ==========
-        rx, ry, rw, rh = self.FIGHT_REGIONS[self.resolution]
-        # =====================================================
-        
-        h, w = screenshot.shape[:2]
-        rx = max(0, min(rx, w - 1))
-        ry = max(0, min(ry, h - 1))
-        rw = min(rw, w - rx)
-        rh = min(rh, h - ry)
+        # 溜鱼区域按当前分辨率换算，越界由 ScaleProfile.crop 钳制
+        region = self._fight_region()
+        rx, ry, rw, rh = region
 
         slider_template = self.templates_mat.get('slider')
         bar_left_template = self.templates_mat.get('bar_left')
@@ -254,8 +240,8 @@ class Fisher:
                         self.state = self.STATE_SUCCESS
                         return
 
-            roi = screenshot[ry:ry + rh, rx:rx + rw]
-            if roi.size == 0:
+            roi, _ = self.profile.crop(screenshot, region)
+            if roi is None or roi.size == 0:
                 time.sleep(0.02)
                 continue
 
