@@ -31,8 +31,9 @@ debug/
 优化计划.md
 /__init__.py
 
-# 模板备份
+# 模板备份与废弃模板
 templates/legacy_*/
+templates/Auto_Fish_Start_*.png
 
 # IDE 配置
 .vscode/
