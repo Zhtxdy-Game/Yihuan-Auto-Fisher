@@ -24,6 +24,16 @@ error.log
 logs/
 debug/
 
+# 工作区数据与内部文档（不随仓库发布）
+.workbuddy/
+参考代码/
+日志.txt
+优化计划.md
+/__init__.py
+
+# 模板备份
+templates/legacy_*/
+
 # IDE 配置
 .vscode/
 .idea/
