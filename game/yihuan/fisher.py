@@ -17,7 +17,6 @@ VK_D = 0x44
 class Fisher:
     STATE_READY    = "ready"
     STATE_WAITING  = "waiting"
-    STATE_BITING   = "biting"
     STATE_FIGHTING = "fighting"
     STATE_SUCCESS  = "success"
 
@@ -37,6 +36,8 @@ class Fisher:
     CAST_MAX = 4               # 抛竿连按 F 的最多次数
     FIGHT_TIMEOUT = 50
     WAITING_TIMEOUT = 15
+    RECAST_INTERVAL = 5.5      # 等待上钩期间补按 F 的间隔
+                               # 游戏里抛竿后 10s 内必上钩，5.5s 补一次足够覆盖丢键
 
     def __init__(self, hwnd, templates_dir, threshold=0.75, capture_method='printwindow', humanizer=None):
         self.hwnd = hwnd
@@ -52,6 +53,8 @@ class Fisher:
         self._stop_requested = False
         self._current_key = None
         self._fight_start = None
+        self._wait_start = None
+        self._last_cast = 0.0
         self._running = False
         self.capture_method = capture_method
 
@@ -120,6 +123,7 @@ class Fisher:
         self.success = False
         self.done = False
         self.state = self.STATE_READY
+        self._wait_start = None
 
         while not self.done:
             if self._stop_requested:
@@ -134,8 +138,6 @@ class Fisher:
                 self._handle_ready(screenshot)
             elif self.state == self.STATE_WAITING:
                 self._handle_waiting(screenshot)
-            elif self.state == self.STATE_BITING:
-                self._handle_biting(screenshot)
             elif self.state == self.STATE_FIGHTING:
                 self._handle_fighting(screenshot)
             elif self.state == self.STATE_SUCCESS:
@@ -176,11 +178,15 @@ class Fisher:
         )
         if success:
             self._cast()
+            # 直接进等待，不做二次校验：F 是否真的抛出去由 WAITING 阶段的补按兜底
+            self._wait_start = None
             self.state = self.STATE_WAITING
 
     def _handle_waiting(self, screenshot):
-        if not hasattr(self, '_wait_start'):
-            self._wait_start = time.time()
+        now = time.time()
+        if self._wait_start is None:
+            self._wait_start = now
+            self._last_cast = now
 
         success, loc, scale, conf = find_template(
             screenshot, self.templates_mat['biting'],
@@ -188,19 +194,23 @@ class Fisher:
         )
         if success:
             self._cast()
+            self._wait_start = None
             self.state = self.STATE_FIGHTING
-            if hasattr(self, '_wait_start'):
-                delattr(self, '_wait_start')
             return
 
-        if time.time() - self._wait_start > self.WAITING_TIMEOUT:
+        if now - self._wait_start > self.WAITING_TIMEOUT:
+            print("[Fisher] 等待上钩超时")
             self.success = False
             self.done = True
-            if hasattr(self, '_wait_start'):
-                delattr(self, '_wait_start')
+            self._wait_start = None
+            return
 
-    def _handle_biting(self, screenshot):
-        self.state = self.STATE_FIGHTING
+        # 抛竿的 F 有小概率被丢弃（窗口刚激活、引擎没接住），
+        # 这里按固定间隔补按，等同于重新抛一次；鱼真上钩了会被上面的检测接走。
+        if now - self._last_cast >= self.RECAST_INTERVAL:
+            self._last_cast = now
+            print("[Fisher] 补按 F 重新抛竿")
+            self._cast()
 
     def _handle_fighting(self, screenshot):
         """溜鱼单帧处理：定位 → 决策 → 按键

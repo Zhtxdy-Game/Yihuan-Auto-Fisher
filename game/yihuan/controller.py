@@ -16,6 +16,11 @@ class YihuanController:
     WM_ACTIVATE = 0x0006
     WA_ACTIVE = 1
 
+    # 注入 WM_ACTIVATE 后要给引擎一点时间处理，再接按键。
+    # 实测：激活后立刻发按键有小概率被丢弃（表现为 ESC 没反应、抛竿没抛出去），
+    # 光靠守护线程维持伪激活也不行——守护线程有间隔，刚好落在间隔里的操作会丢。
+    ACTIVATE_SETTLE = 0.04
+
     def __init__(self, hwnd, humanizer=None):
         self.hwnd = hwnd
         self.humanizer = humanizer if humanizer is not None else Humanizer("off")
@@ -56,10 +61,12 @@ class YihuanController:
                 time.sleep(0.1)
 
     # ========== 输入操作 ==========
-    # 注意：溜鱼时每秒要切换几十次按键，这条路径上不能有 fake_activate + sleep，
-    # 否则单次换键就会阻塞 200ms，控制必然滞后。伪激活交给守护线程维持。
+    # 溜鱼时每秒切换几十次 A/D，这条路径上不能加激活与等待（会把控制拖到 200ms/次），
+    # 所以 key_down/key_up 保持裸发，由守护线程维持伪激活。
+    # 低频操作（抛竿、按 ESC 结算）走 press_key，每次操作前都激活一次并等待落定。
     def press_key(self, vk_code, hold_ms=50):
         self.fake_activate()
+        time.sleep(self.ACTIVATE_SETTLE)
         hold = int(round(self.humanizer.jitter(hold_ms / 1000.0) * 1000))
         Keyboard.press_key(self.hwnd, vk_code, method='message', hold_ms=max(10, hold))
 
@@ -73,4 +80,5 @@ class YihuanController:
         """后台鼠标点击（客户区坐标）"""
         from core.input import Mouse
         self.fake_activate()
+        time.sleep(self.ACTIVATE_SETTLE)
         Mouse.click_client(self.hwnd, x, y, method='message', humanizer=self.humanizer)
