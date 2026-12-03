@@ -62,16 +62,24 @@ class ScaleProfile:
 
     def crop(self, image, base_rect):
         """按基底矩形裁剪图像，返回 (roi, 实际矩形)，越界自动钳制"""
+        return self.crop_abs(image, self.rect(base_rect))
+
+    def crop_abs(self, image, rect):
+        """按已经是实际像素的矩形裁剪，不再缩放
+
+        注意与 crop() 的区别：若调用方已经算过实际坐标（例如锚点换算后），
+        必须用本方法，否则会被二次缩放。
+        """
         if image is None:
             return None, (0, 0, 0, 0)
 
-        x, y, w, h = self.rect(base_rect)
+        x, y, w, h = rect
         image_height, image_width = image.shape[:2]
 
-        x = max(0, min(x, image_width - 1))
-        y = max(0, min(y, image_height - 1))
-        w = max(1, min(w, image_width - x))
-        h = max(1, min(h, image_height - y))
+        x = max(0, min(int(x), image_width - 1))
+        y = max(0, min(int(y), image_height - 1))
+        w = max(1, min(int(w), image_width - x))
+        h = max(1, min(int(h), image_height - y))
 
         return image[y:y + h, x:x + w], (x, y, w, h)
 

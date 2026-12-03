@@ -3,7 +3,7 @@ import time
 from core.scaling import ScaleProfile
 from core.screencap import capture
 from core.templates import TemplateSet
-from core.vision import find_template, match_template_multi_scale
+from core.vision import find_green_bar, find_slider, find_template
 from core.winutil import get_window_client_size
 from game.yihuan.controller import YihuanController
 
@@ -27,8 +27,10 @@ class Fisher:
         1.0: [400, 65, 500, 30],
         1.5: [600, 90, 750, 40],
     }
-    DEADZONE      = 10
-    LOOP_INTERVAL = 0.02
+    DEADZONE         = 10      # 实际像素，不再随分辨率缩放（实测两种分辨率下均可用）
+    LOOP_INTERVAL    = 0.005   # 溜鱼阶段主循环等待，控制频率主要受截图耗时限制
+    CHECK_INTERVAL   = 0.1     # 成功/逃脱检测节流
+    SLIDER_MEMORY_FRAMES = 15  # 滑条丢失后沿用上一位置的帧数
     FIGHT_TIMEOUT = 50
     WAITING_TIMEOUT = 15
 
@@ -44,6 +46,7 @@ class Fisher:
         self.success_runs = 0
         self._stop_requested = False
         self._current_key = None
+        self._fight_start = None
         self._running = False
         self.capture_method = capture_method
 
@@ -132,7 +135,9 @@ class Fisher:
                 self._handle_fighting(screenshot)
             elif self.state == self.STATE_SUCCESS:
                 self._handle_success(screenshot)
-            time.sleep(0.05)
+            # 溜鱼阶段要高频，其他状态可以慢一点
+            delay = self.LOOP_INTERVAL if self.state == self.STATE_FIGHTING else 0.05
+            time.sleep(delay)
 
         if self.success:
             self.success_runs += 1
@@ -144,7 +149,10 @@ class Fisher:
         return self._running
 
     def _fight_region(self):
-        """按当前缩放倍率取溜鱼区域：以最近的锚点分辨率为基准等比换算"""
+        """按当前缩放倍率取溜鱼区域，返回**实际像素**矩形
+
+        以最近的锚点分辨率为基准等比换算，调用方应配合 profile.crop_abs 使用。
+        """
         _, base_rect, ratio = self.profile.pick_anchor(self.FIGHT_REGIONS)
         x, y, w, h = base_rect
         return [
@@ -156,7 +164,7 @@ class Fisher:
 
     def _handle_ready(self, screenshot):
         success, loc, scale, conf = find_template(
-            screenshot, self.templates_mat['ready'], threshold=self.threshold
+            screenshot, self.templates_mat['ready'], scales=[1.0], threshold=self.threshold
         )
         if success:
             for _ in range(3):
@@ -169,7 +177,7 @@ class Fisher:
             self._wait_start = time.time()
 
         success, loc, scale, conf = find_template(
-            screenshot, self.templates_mat['biting'], threshold=self.threshold
+            screenshot, self.templates_mat['biting'], scales=[1.0], threshold=self.threshold
         )
         if success:
             for _ in range(3):
@@ -190,114 +198,111 @@ class Fisher:
         self.state = self.STATE_FIGHTING
 
     def _handle_fighting(self, screenshot):
-        start_time = time.time()
-        last_bar_width = 100
-        last_target = None
-        self._current_key = None
-        frame_count = 0
+        """溜鱼单帧处理：定位 → 决策 → 按键
 
-        # 溜鱼区域按当前分辨率换算，越界由 ScaleProfile.crop 钳制
-        region = self._fight_region()
-        rx, ry, rw, rh = region
+        改为一帧一调用（不再内部嵌套 while），由主循环统一取帧。
+        好处：不重复截图，控制频率只受主循环约束，也不会漏掉状态检测。
+        """
+        if self._fight_start is None:
+            self._fight_start = time.time()
+            self._last_target = None
+            self._last_slider = None
+            self._slider_miss = 0
+            self._last_check = 0.0
+            self._current_key = None
 
-        slider_template = self.templates_mat.get('slider')
-        bar_left_template = self.templates_mat.get('bar_left')
-        bar_right_template = self.templates_mat.get('bar_right')
-        escape_template = self.templates_mat.get('escape')
-        success_template = self.templates_mat.get('success')
+        if time.time() - self._fight_start > self.FIGHT_TIMEOUT:
+            print("[Fisher] 溜鱼超时")
+            self._finish_fight(success=False)
+            return
 
-        while time.time() - start_time < self.FIGHT_TIMEOUT:
-            if self._stop_requested:
-                if self._current_key is not None:
-                    self.controller.key_up(self._current_key)
-                    self._current_key = None
-                self.success = False
-                self.done = True
+        # 成功 / 逃脱检测按时间节流，不再依赖帧计数
+        now = time.time()
+        if now - self._last_check >= self.CHECK_INTERVAL:
+            self._last_check = now
+            if self._detect_escape(screenshot):
+                print("[Fisher] 鱼跑了")
+                self._finish_fight(success=False)
+                return
+            if self._detect_success(screenshot):
+                self._release_key()
+                self.state = self.STATE_SUCCESS
+                self._fight_start = None
                 return
 
-            screenshot = capture(self.hwnd, method=self.capture_method)
-            if screenshot is None:
-                time.sleep(0.02)
-                continue
-            frame_count += 1
+        roi, _ = self.profile.crop_abs(screenshot, self._fight_region())
+        if roi is None or roi.size == 0:
+            self._release_key()
+            return
 
-            if frame_count % 25 == 0:
-                if escape_template is not None:
-                    esc, _, _, _ = find_template(screenshot, escape_template, threshold=0.65)
-                    if esc:
-                        if self._current_key is not None:
-                            self.controller.key_up(self._current_key)
-                            self._current_key = None
-                        self.success = False
-                        self.done = True
-                        return
-                if success_template is not None:
-                    succ, _, _, _ = find_template(screenshot, success_template, threshold=0.75)
-                    if succ:
-                        if self._current_key is not None:
-                            self.controller.key_up(self._current_key)
-                            self._current_key = None
-                        self.state = self.STATE_SUCCESS
-                        return
+        bar = find_green_bar(roi)
+        if bar is not None:
+            left_x, right_x = bar
+            self._last_target = (left_x + right_x) / 2.0
 
-            roi, _ = self.profile.crop(screenshot, region)
-            if roi is None or roi.size == 0:
-                time.sleep(0.02)
-                continue
+        if self._last_target is None:
+            # 还没见过有效区间，这一帧不动作，等下一帧
+            self._release_key()
+            return
 
-            def match_in_roi(template, roi_img):
-                if template is None:
-                    return False, None, None, 0.0
-                success, loc, scale, conf = match_template_multi_scale(
-                    roi_img, template, scales=[1.0], threshold=0.5, return_all=False
-                )
-                if success and loc is not None:
-                    center_x = loc[0] + int(template.shape[1] * scale) // 2
-                    return True, center_x, scale, conf
-                return False, None, None, conf
-
-            found_left, left_x, _, _ = match_in_roi(bar_left_template, roi)
-            found_right, right_x, _, _ = match_in_roi(bar_right_template, roi)
-            found_slider, slider_x, _, _ = match_in_roi(slider_template, roi)
-
-            if found_left and found_right:
-                last_bar_width = right_x - left_x
-                target = (left_x + right_x) / 2
-                last_target = target
-            elif found_left and not found_right:
-                target = left_x + last_bar_width / 2
-                last_target = target
-            elif not found_left and found_right:
-                target = right_x - last_bar_width / 2
-                last_target = target
+        slider_x = find_slider(roi)
+        if slider_x is None:
+            self._slider_miss += 1
+            if self._slider_miss <= self.SLIDER_MEMORY_FRAMES and self._last_slider is not None:
+                slider_x = self._last_slider
             else:
-                target = last_target if last_target is not None else rw / 2
+                # 连续丢失，松开按键，避免一直往一个方向跑
+                self._release_key()
+                return
+        else:
+            self._slider_miss = 0
+            self._last_slider = slider_x
 
-            if found_slider:
-                offset = slider_x - target
-                if offset > self.DEADZONE:
-                    if self._current_key != VK_A:
-                        if self._current_key is not None:
-                            self.controller.key_up(self._current_key)
-                        self.controller.key_down(VK_A)
-                        self._current_key = VK_A
-                elif offset < -self.DEADZONE:
-                    if self._current_key != VK_D:
-                        if self._current_key is not None:
-                            self.controller.key_up(self._current_key)
-                        self.controller.key_down(VK_D)
-                        self._current_key = VK_D
-                else:
-                    if self._current_key is not None:
-                        self.controller.key_up(self._current_key)
-                        self._current_key = None
-            time.sleep(self.LOOP_INTERVAL)
+        offset = slider_x - self._last_target
+        if offset > self.DEADZONE:
+            self._hold_key(VK_A)
+        elif offset < -self.DEADZONE:
+            self._hold_key(VK_D)
+        else:
+            self._release_key()
 
+    def _hold_key(self, vk_code):
+        """切换到目标方向键，已经是该键则不重复发送"""
+        if self._current_key == vk_code:
+            return
+        if self._current_key is not None:
+            self.controller.key_up(self._current_key)
+        self.controller.key_down(vk_code)
+        self._current_key = vk_code
+
+    def _release_key(self):
         if self._current_key is not None:
             self.controller.key_up(self._current_key)
             self._current_key = None
-        self.success = False
+
+    def _finish_fight(self, success):
+        self._release_key()
+        self.success = success
         self.done = True
+        self._fight_start = None
+
+    def _detect_escape(self, screenshot):
+        escape_template = self.templates_mat.get('escape')
+        if escape_template is None:
+            return False
+        matched, _, _, _ = find_template(
+            screenshot, escape_template, scales=[1.0], threshold=0.65
+        )
+        return matched
+
+    def _detect_success(self, screenshot):
+        success_template = self.templates_mat.get('success')
+        if success_template is None:
+            return False
+        matched, _, _, _ = find_template(
+            screenshot, success_template, scales=[1.0], threshold=0.75
+        )
+        return matched
 
     def _handle_success(self, screenshot):
         time.sleep(0.3)

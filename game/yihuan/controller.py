@@ -45,33 +45,29 @@ class YihuanController:
             self._fake_activate_thread = None
 
     def _fake_activate_worker(self):
-        """守护线程：每 3 秒注入一次 WM_ACTIVATE（6 × 0.5s 检查停止信号）"""
+        """守护线程：每秒注入一次 WM_ACTIVATE（10 × 0.1s 检查停止信号）"""
         while self._fake_activate_event.is_set():
             self.fake_activate()
-            for _ in range(6):
+            for _ in range(10):
                 if not self._fake_activate_event.is_set():
                     break
-                time.sleep(0.5)
+                time.sleep(0.1)
 
-    # ========== 输入操作（每次操作前强化伪激活） ==========
+    # ========== 输入操作 ==========
+    # 注意：溜鱼时每秒要切换几十次按键，这条路径上不能有 fake_activate + sleep，
+    # 否则单次换键就会阻塞 200ms，控制必然滞后。伪激活交给守护线程维持。
     def press_key(self, vk_code, hold_ms=50):
         self.fake_activate()
-        time.sleep(0.1)
         Keyboard.press_key(self.hwnd, vk_code, method='message', hold_ms=hold_ms)
 
     def key_down(self, vk_code):
-        self.fake_activate()
-        time.sleep(0.1)
         win32gui.SendMessage(self.hwnd, win32con.WM_KEYDOWN, vk_code, 0)
 
     def key_up(self, vk_code):
-        self.fake_activate()
-        time.sleep(0.1)
         win32gui.SendMessage(self.hwnd, win32con.WM_KEYUP, vk_code, 0)
 
     def click(self, x, y):
         """后台鼠标点击（客户区坐标）"""
         from core.input import Mouse
         self.fake_activate()
-        time.sleep(0.1)
         Mouse.click_client(self.hwnd, x, y, method='message')

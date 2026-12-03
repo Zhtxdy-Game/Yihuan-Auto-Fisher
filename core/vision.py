@@ -71,3 +71,84 @@ def find_template(screenshot, template_path, scales=None, threshold=0.6, method=
     template_path 可以是文件路径或 numpy.ndarray
     """
     return match_template_multi_scale(screenshot, template_path, scales, threshold, method, return_all=False)
+
+
+# ============ 进度条颜色定位 ============
+# 实机测量（2026-12-03）：
+#   绿条 720p 约 3px 高、1080p 约 11px 高，颜色 BGR≈(23,184,8)
+#   滑条 720p 仅 3×9、1080p 仅 4×20，颜色 BGR≈(160,245,253)（暖白偏黄）
+# 滑条比模板小 4 倍左右，模板匹配无法命中，改用按列统计的颜色分割。
+
+def _longest_true_run(flags):
+    """返回最长连续 True 段的 (start, end)，全 False 时返回 None"""
+    if not flags.any():
+        return None
+
+    padded = np.concatenate(([False], flags, [False]))
+    edges = np.flatnonzero(np.diff(padded.astype(np.int8)))
+    if len(edges) < 2:
+        return None
+
+    starts = edges[0::2]
+    ends = edges[1::2]
+    index = int((ends - starts).argmax())
+    return int(starts[index]), int(ends[index] - 1)
+
+
+def find_green_bar(roi):
+    """
+    在溜鱼 ROI 内定位有效区间（绿色条）
+    返回 (left_x, right_x)：相对 ROI 的像素坐标；未找到返回 None
+    """
+    if roi is None or roi.size == 0:
+        return None
+
+    blue = roi[:, :, 0].astype(int)
+    green = roi[:, :, 1].astype(int)
+    red = roi[:, :, 2].astype(int)
+
+    mask = (green > 120) & (green > red + 40) & (green > blue + 40)
+    columns = mask.sum(axis=0)
+
+    min_height = max(2, int(roi.shape[0] * 0.05))
+    return _longest_true_run(columns >= min_height)
+
+
+def find_slider(roi):
+    """
+    在溜鱼 ROI 内定位滑条（暖白色亮条）
+    返回滑条中心 x（相对 ROI，浮点）；未找到返回 None
+    用加权质心而不是 argmax，避免单列噪声让读数来回跳
+    """
+    if roi is None or roi.size == 0:
+        return None
+
+    blue = roi[:, :, 0].astype(int)
+    green = roi[:, :, 1].astype(int)
+    red = roi[:, :, 2].astype(int)
+
+    mask = (
+        (green > 200)
+        & (red > 200)
+        & (blue > 90)
+        & (blue < 245)
+        & (red >= green - 30)
+    )
+    columns = mask.sum(axis=0)
+    if columns.size == 0:
+        return None
+
+    min_height = max(3, int(roi.shape[0] * 0.15))
+    if columns.max() < min_height:
+        return None
+
+    peak = int(columns.argmax())
+    low = max(0, peak - 4)
+    high = min(columns.size, peak + 5)
+    weights = columns[low:high].astype(float)
+    total = weights.sum()
+    if total <= 0:
+        return float(peak)
+
+    offsets = np.arange(low, high)
+    return float((offsets * weights).sum() / total)

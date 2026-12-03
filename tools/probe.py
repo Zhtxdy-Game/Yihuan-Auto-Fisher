@@ -171,7 +171,10 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     out_path = os.path.join(args.out, f"probe_{stamp}.png")
+    raw_path = os.path.join(args.out, f"raw_{stamp}.png")
     cv2.imwrite(out_path, canvas)
+    # 原图单独存一份：标注线会污染颜色检测，离线调参要用无标注的帧
+    cv2.imwrite(raw_path, frame)
 
     print(f"分辨率      : {profile.label}（缩放 {profile.scale:.2f}x）")
     print(f"当前 ROI    : {roi}")
