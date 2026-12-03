@@ -1,4 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
+# 目录模式打包（不是单文件）：exe 与依赖放在同一目录，启动快、排查方便。
+# 产物：dist/异环自动钓鱼/异环自动钓鱼.exe
 
 
 a = Analysis(
@@ -19,9 +21,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='异环自动钓鱼',
     debug=False,
     bootloader_ignore_signals=False,
@@ -35,4 +36,14 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='异环自动钓鱼',
 )

@@ -71,6 +71,18 @@ WAITING_TIMEOUT   = 15      # 等待上钩超时
 RECAST_INTERVAL   = 5.5     # 补按 F 间隔
 ```
 
+## 打包
+
+```bash
+venv/Scripts/pyinstaller.exe 异环自动钓鱼.spec --noconfirm
+```
+
+产物为**目录模式**：`dist/异环自动钓鱼/`，分发时整个目录一起拷走。
+exe 只有 5MB，依赖都在 `_internal/` 里，启动比单文件模式快。
+日志写在 exe 同级的 `logs/autofish.log`。
+
+体积主要来自 OpenCV（`_internal/cv2` 约 112MB），属于正常范围。
+
 ## 常见问题
 
 **Q: 提示"未找到进程 HTGame.exe"？**  
