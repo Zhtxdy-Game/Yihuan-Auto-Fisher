@@ -1,6 +1,8 @@
 import time
 
+import config
 from core.humanizer import Humanizer
+from core.logger import get_logger
 from core.scaling import ScaleProfile
 from core.screencap import capture
 from core.templates import TemplateSet
@@ -12,6 +14,8 @@ VK_F = 0x46
 VK_ESC = 0x1B
 VK_A = 0x41
 VK_D = 0x44
+
+logger = get_logger()
 
 
 class Fisher:
@@ -25,15 +29,20 @@ class Fisher:
     # 收窄到 500px 后回到 4/6，所以宁可窄一点，靠 bar 丢失兜底处理出界
     FIGHT_REGION_BASE = [400, 60, 500, 40]
     DEADZONE         = 10      # 安全区兜底：绿条太窄时至少留出 10px
-    SAFE_MARGIN_RATIO = 0.18   # 安全区在绿条两端各内缩的比例
-    SLIDER_THRESHOLD = 0.5     # 滑条模板匹配阈值（实测命中帧 0.59~0.88）
     LOOP_INTERVAL    = 0.005   # 溜鱼阶段主循环等待，控制频率主要受截图耗时限制
     CHECK_INTERVAL   = 0.1     # 成功/逃脱检测节流
-    LOG_INTERVAL     = 0.5     # 溜鱼控制日志间隔（用于实机调参）
+    LOG_INTERVAL     = 0.5     # 溜鱼控制日志间隔（写文件，不进 GUI）
     SLIDER_MEMORY_FRAMES = 15  # 滑条丢失后沿用上一位置的帧数
     BAR_MEMORY_FRAMES    = 10  # 绿条丢失后沿用上一位置的帧数，超过就放弃本帧控制
-    CAST_MIN = 3               # 抛竿连按 F 的最少次数
-    CAST_MAX = 4               # 抛竿连按 F 的最多次数
+
+    # 以下参数集中在 config.py
+    SAFE_MARGIN_RATIO = config.SAFE_MARGIN_RATIO
+    SLIDER_THRESHOLD  = config.SLIDER_THRESHOLD
+    FIGHT_TIMEOUT     = config.FIGHT_TIMEOUT
+    WAITING_TIMEOUT   = config.WAITING_TIMEOUT
+    RECAST_INTERVAL   = config.RECAST_INTERVAL
+    CAST_MIN          = config.CAST_MIN
+    CAST_MAX          = config.CAST_MAX
     FIGHT_TIMEOUT = 50
     WAITING_TIMEOUT = 15
     RECAST_INTERVAL = 5.5      # 等待上钩期间补按 F 的间隔
@@ -63,14 +72,14 @@ class Fisher:
             try:
                 import dxcam
             except ImportError:
-                print("[警告] dxcam 未安装，自动切换为 printwindow")
+                logger.warning("[警告] dxcam 未安装，自动切换为 printwindow")
                 self.capture_method = 'printwindow'
 
         # ========== 分辨率检测与模板加载 ==========
         client_width, client_height = get_window_client_size(hwnd)
         self.profile = ScaleProfile(client_width, client_height)
         self.resolution = self.profile.label
-        print(
+        logger.info(
             f"[Fisher] 检测到游戏分辨率: {self.resolution}"
             f"（缩放 {self.profile.scale:.2f}x）"
         )
@@ -92,7 +101,7 @@ class Fisher:
         self._stop_requested = False
         self._running = True
         self._total_count = count
-        print(f"[Fisher] 开始自动钓鱼，共 {count} 次")
+        logger.info(f"[Fisher] 开始自动钓鱼，共 {count} 次")
         
         # ← 新增：启动伪激活守护线程
         self.controller.start_fake_activate_thread()
@@ -100,7 +109,7 @@ class Fisher:
         try:
             for i in range(count):
                 if self._stop_requested:
-                    print("[Fisher] 已中断")
+                    logger.info("[Fisher] 已中断")
                     break
                 self._run_single()
                 self.done = False
@@ -111,15 +120,15 @@ class Fisher:
             
             self._running = False
             if self.total_runs > 0:
-                print(f"===== 统计 =====")
-                print(f"总次数: {self.total_runs}")
-                print(f"成功: {self.success_runs}")
-                print(f"成功率: {self.success_runs/self.total_runs*100:.1f}%")
-            print("[Fisher] 已停止")
+                logger.info("===== 统计 =====")
+                logger.info(f"总次数: {self.total_runs}")
+                logger.info(f"成功: {self.success_runs}")
+                logger.info(f"成功率: {self.success_runs/self.total_runs*100:.1f}%")
+            logger.info("[Fisher] 已停止")
 
     def _run_single(self):
         self.total_runs += 1
-        print(f"第 {self.total_runs}/{self._total_count} 次")
+        logger.info(f"第 {self.total_runs}/{self._total_count} 次")
         self.success = False
         self.done = False
         self.state = self.STATE_READY
@@ -148,9 +157,9 @@ class Fisher:
 
         if self.success:
             self.success_runs += 1
-            print("本次钓鱼成功！")
+            logger.info("本次钓鱼成功！")
         else:
-            print("本次钓鱼失败")
+            logger.info("本次钓鱼失败")
 
     def is_running(self):
         return self._running
@@ -199,7 +208,7 @@ class Fisher:
             return
 
         if now - self._wait_start > self.WAITING_TIMEOUT:
-            print("[Fisher] 等待上钩超时")
+            logger.debug("[Fisher] 等待上钩超时")
             self.success = False
             self.done = True
             self._wait_start = None
@@ -209,7 +218,7 @@ class Fisher:
         # 这里按固定间隔补按，等同于重新抛一次；鱼真上钩了会被上面的检测接走。
         if now - self._last_cast >= self.RECAST_INTERVAL:
             self._last_cast = now
-            print("[Fisher] 补按 F 重新抛竿")
+            logger.debug("[Fisher] 补按 F 重新抛竿")
             self._cast()
 
     def _handle_fighting(self, screenshot):
@@ -230,7 +239,7 @@ class Fisher:
             self._current_key = None
 
         if time.time() - self._fight_start > self.FIGHT_TIMEOUT:
-            print("[Fisher] 溜鱼超时")
+            logger.debug("[Fisher] 溜鱼超时")
             self._finish_fight(success=False)
             return
 
@@ -239,7 +248,7 @@ class Fisher:
         if now - self._last_check >= self.CHECK_INTERVAL:
             self._last_check = now
             if self._detect_escape(screenshot):
-                print("[Fisher] 鱼跑了")
+                logger.debug("[Fisher] 鱼跑了")
                 self._finish_fight(success=False)
                 return
             if self._detect_success(screenshot):
@@ -302,7 +311,7 @@ class Fisher:
         if now - self._last_log >= self.LOG_INTERVAL:
             self._last_log = now
             origin = self._roi_origin
-            print(
+            logger.debug(
                 '[溜鱼] 绿条 %d~%d 滑条 %.0f 安全区 %d~%d -> %s'
                 % (
                     origin + bar_left, origin + bar_right, origin + slider_x,

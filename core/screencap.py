@@ -5,6 +5,9 @@ import numpy as np
 import win32con
 import win32gui
 import win32ui
+from core.logger import get_logger
+
+logger = get_logger()
 
 
 def capture_printwindow(hwnd):
@@ -81,7 +84,7 @@ def capture_dxcam(hwnd):
         cam.release()
         return frame
     except Exception as error:
-        print(f"[capture_dxcam] 异常: {error}")
+        logger.debug(f"[capture_dxcam] 异常: {error}")
         return None
 
 
@@ -100,5 +103,5 @@ def capture(hwnd, method='printwindow'):
             return capture_dxcam(hwnd)
         return None
     except Exception as error:
-        print(f"[capture] 截图失败: {error}")
+        logger.debug(f"[capture] 截图失败: {error}")
         return None

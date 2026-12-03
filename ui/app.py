@@ -8,6 +8,7 @@
 3. 长文本统一给 wraplength，避免单行撑破布局。
 4. 字体集中在 _build_fonts，改字号只改一处。
 """
+import logging
 import os
 import queue
 import sys
@@ -16,7 +17,9 @@ import tkinter as tk
 import traceback
 from tkinter import messagebox, scrolledtext, ttk
 
+import config
 from core.humanizer import Humanizer
+from core.logger import attach_gui_logging, get_logger, setup_file_logging
 from core.winutil import (
     find_window_by_process_name,
     get_window_client_size,
@@ -51,20 +54,6 @@ HUMANIZER_LABELS = {
 }
 
 
-class QueueWriter:
-    """把 print 输出转成队列消息，供主线程刷新日志（线程安全）"""
-
-    def __init__(self, log_queue):
-        self.queue = log_queue
-
-    def write(self, text):
-        if text and text.strip():
-            self.queue.put(text.strip())
-
-    def flush(self):
-        pass
-
-
 class FisherGUI:
     def __init__(self, root):
         self.root = root
@@ -79,6 +68,7 @@ class FisherGUI:
         self.hwnd = None
         self._poll_job = None
         self.templates_dir = self._get_templates_dir()
+        self.logger = self._setup_logging()
 
         self._setup_ttk_style()
         self._build_ui()
@@ -135,6 +125,25 @@ class FisherGUI:
         else:
             base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         return os.path.join(base, "templates")
+
+    @staticmethod
+    def _get_log_dir():
+        if getattr(sys, "frozen", False):
+            base = os.path.dirname(sys.executable)
+        else:
+            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(base, "logs")
+
+    def _setup_logging(self):
+        """文件记录全部 DEBUG 日志，界面只显示 INFO（即旧版 print 的内容）"""
+        logger = get_logger()
+        if config.LOG_TO_FILE:
+            try:
+                setup_file_logging(self._get_log_dir())
+            except Exception as error:
+                print("日志文件初始化失败：%s" % error)
+        attach_gui_logging(self.log_queue, logging.INFO)
+        return logger
 
     # ---------- 界面布局 ----------
     def _build_ui(self):
@@ -209,7 +218,12 @@ class FisherGUI:
         human_frame = tk.Frame(ctrl_frame)
         human_frame.pack(fill="x", pady=(gap, 0))
         tk.Label(human_frame, text="人性化：", font=fonts["normal"]).pack(side="left")
-        self.humanizer_var = tk.StringVar(value="轻")
+        default_label = "轻"
+        for label, value in HUMANIZER_LABELS.items():
+            if value == config.HUMANIZER_LEVEL:
+                default_label = label
+                break
+        self.humanizer_var = tk.StringVar(value=default_label)
         self.combo_humanizer = ttk.Combobox(
             human_frame,
             textvariable=self.humanizer_var,
@@ -323,7 +337,8 @@ class FisherGUI:
         try:
             self.fisher = Fisher(
                 self.hwnd, self.templates_dir,
-                threshold=0.75, capture_method=capture_method,
+                threshold=config.READY_THRESHOLD,
+                capture_method=capture_method,
                 humanizer=Humanizer(level),
             )
         except RuntimeError as error:
@@ -347,14 +362,11 @@ class FisherGUI:
         self.fisher_thread.start()
 
     def _fisher_worker(self, count):
-        old_stdout = sys.stdout
-        sys.stdout = QueueWriter(self.log_queue)
         try:
             self.fisher.run(count)
-        except Exception as error:
-            print("[异常] %s" % error)
+        except Exception:
+            self.logger.exception("[异常] 钓鱼流程中断")
         finally:
-            sys.stdout = old_stdout
             self.root.after(0, self._on_fishing_finished)
 
     def _stop_fishing(self):

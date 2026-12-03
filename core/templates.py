@@ -14,6 +14,9 @@ Ready 0.91、Biting 1.03、Success 1.01（正确应为 1.5 倍），
 import os
 
 import cv2
+from core.logger import get_logger
+
+logger = get_logger()
 
 TEMPLATE_STEMS = {
     "ready": "Auto_Fish_Ready",
@@ -53,7 +56,7 @@ class TemplateSet:
 
         image = cv2.imread(path)
         if image is None:
-            print(f"警告：模板无法解码 {path}")
+            logger.warning(f"模板无法解码 {path}")
             return None
         return image
 
@@ -92,11 +95,11 @@ class TemplateSet:
                         f"缺少必需模板 {name}"
                         f"（源 {self.source_label}，目录 {self.templates_dir}）"
                     )
-                print(f"警告：模板文件不存在 {name}")
+                logger.warning(f"模板文件不存在 {name}")
                 continue
             result[name] = image
 
-        print(
+        logger.debug(
             f"[TemplateSet] 源 {self.source_label}，缩放 {self.profile.scale:.2f}x，"
             f"已加载 {len(result)} 个模板"
         )

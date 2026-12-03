@@ -21,6 +21,8 @@ desktop.ini
 # 日志文件
 *.log
 error.log
+logs/
+debug/
 
 # IDE 配置
 .vscode/

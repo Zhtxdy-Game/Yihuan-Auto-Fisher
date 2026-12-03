@@ -13,6 +13,9 @@ import win32con
 import win32api
 import ctypes
 from ctypes import wintypes
+from core.logger import get_logger
+
+logger = get_logger()
 
 # ============ 常量 ============
 # 鼠标事件常量（用于 mouse_event）
@@ -121,9 +124,9 @@ class Mouse:
                         time.sleep(hold_ms / 1000.0)
                         win32gui.SendMessage(hwnd, WM_RBUTTONUP, 0, lParam)
                 except Exception as e:
-                    print(f"[Mouse.click_abs] 消息点击失败: {e}")
+                    logger.warning(f"[Mouse.click_abs] 消息点击失败: {e}")
             else:
-                print("[Mouse.click_abs] 消息方式需要有效的 hwnd")
+                logger.warning("[Mouse.click_abs] 消息方式需要有效的 hwnd")
         else:
             # 硬件模拟：沿轨迹移动光标，按压时长也做随机化
             Mouse._move_humanized(x, y, humanizer)
@@ -137,7 +140,7 @@ class Mouse:
             elif method == 'keybd_event':
                 Mouse._keybd_event_click(button, hold_ms)
             else:
-                print(f"[Mouse.click_abs] 未知方法: {method}")
+                logger.warning(f"[Mouse.click_abs] 未知方法: {method}")
 
     @staticmethod
     def _sendinput_click(button, hold_ms):
@@ -230,7 +233,7 @@ class Keyboard:
         elif method == 'keybd_event':
             Keyboard._keybd_event_key(vk_code, hold_ms)
         else:
-            print(f"[Keyboard.press_key] 未知方法: {method}")
+            logger.warning(f"[Keyboard.press_key] 未知方法: {method}")
 
     @staticmethod
     def _sendinput_key(vk_code, hold_ms):

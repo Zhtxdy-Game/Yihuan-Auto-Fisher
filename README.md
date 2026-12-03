@@ -54,6 +54,23 @@ for x, y in h.path((100, 100), (500, 300)):
 
 界面上可选强度，默认「轻」。关闭时行为与旧版完全一致。
 
+## 日志
+
+- 界面：只显示「第 N/M 次」「成功/失败」「统计」等结果信息
+- 文件：`logs/autofish.log` 记录全部细节（溜鱼控制数据、补按重抛、识别情况），出问题先看这个
+
+## 参数调整
+
+可调参数集中在 `config.py`，改完重启生效，不用翻代码：
+
+```python
+READY_THRESHOLD   = 0.75    # 抛竿/上钩提示的匹配阈值
+SLIDER_THRESHOLD  = 0.50    # 溜鱼滑条匹配阈值
+SAFE_MARGIN_RATIO = 0.18    # 安全区内缩比例
+WAITING_TIMEOUT   = 15      # 等待上钩超时
+RECAST_INTERVAL   = 5.5     # 补按 F 间隔
+```
+
 ## 常见问题
 
 **Q: 提示"未找到进程 HTGame.exe"？**  
