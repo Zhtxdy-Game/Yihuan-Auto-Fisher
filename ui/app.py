@@ -1,174 +1,279 @@
-import sys
+"""主界面。
+
+布局原则
+--------
+1. 尺寸不写死像素：以 96 DPI 下的设计值（600x520）为基准，按系统 DPI 缩放，
+   125% / 150% 缩放下窗口与文字同倍率放大，不会出现"字被截断"。
+2. 禁止用 resizable(False) 锁死窗口：先按内容所需尺寸自适应，再允许用户拉伸。
+3. 长文本统一给 wraplength，避免单行撑破布局。
+4. 字体集中在 _build_fonts，改字号只改一处。
+"""
 import os
-import traceback
-import tkinter as tk
-from tkinter import messagebox, scrolledtext
-import threading
 import queue
-from tkinter import ttk
+import sys
+import threading
+import tkinter as tk
+import traceback
+from tkinter import messagebox, scrolledtext, ttk
+
+from core.winutil import (
+    find_window_by_process_name,
+    get_window_client_size,
+    set_dpi_aware,
+)
 from game.yihuan.fisher import Fisher
-from core.winutil import find_window_by_process_name, set_dpi_aware, get_window_client_size
 
-
-# 程序入口最先执行：设置 DPI 感知
+# 进程 DPI 感知必须在创建 Tk 之前设置，否则 GetClientRect 拿到的是缩放后的逻辑像素
 set_dpi_aware()
-# ========== 日志重定向器（线程安全）==========
+
+FONT_FAMILY = "Microsoft YaHei"
+FONT_MONO = "Consolas"
+
+# 96 DPI 下的设计尺寸，实际尺寸 = 设计值 × DPI 倍率
+DESIGN_WIDTH = 600
+DESIGN_HEIGHT = 520
+
+GUIDE_TEXT = (
+    "1. 打开游戏，角色站在钓鱼点旁并进入准备状态（出现按 F 抛竿提示）\n"
+    "2. 输入钓鱼次数，点击「开始钓鱼」\n"
+    "3. 程序在后台运行，不会抢占前台窗口\n"
+    "4. 随时可点「停止」强制结束当前任务\n"
+    "5. 支持任意 16:9 分辨率，1280x720 与 1920x1080 效果最好\n"
+    "6. 请以管理员身份运行本程序"
+)
+
+
 class QueueWriter:
+    """把 print 输出转成队列消息，供主线程刷新日志（线程安全）"""
+
     def __init__(self, log_queue):
         self.queue = log_queue
 
-    def write(self, s):
-        if s and s.strip():
-            self.queue.put(s.strip())
+    def write(self, text):
+        if text and text.strip():
+            self.queue.put(text.strip())
 
     def flush(self):
         pass
 
 
-# ========== 主窗口 ==========
 class FisherGUI:
     def __init__(self, root):
-        def get_templates_dir():
-            """获取模板目录路径（兼容 PyInstaller 打包与分层目录结构）"""
-            if getattr(sys, 'frozen', False):
-                # 打包后的路径
-                base = sys._MEIPASS
-            else:
-                # 开发环境：本文件位于 <root>/ui/app.py，模板在 <root>/templates
-                base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            return os.path.join(base, "templates")
         self.root = root
-        self.root.title("Auto Fisher Tool")
-        self.root.geometry("600x520")
-        self.root.resizable(False, False)
+        self.root.title("异环自动钓鱼工具")
+
+        self.dpi_scale = self._apply_dpi_scaling()
+        self.fonts = self._build_fonts()
 
         self.fisher = None
         self.fisher_thread = None
         self.log_queue = queue.Queue()
         self.hwnd = None
+        self._poll_job = None
+        self.templates_dir = self._get_templates_dir()
 
+        self._setup_ttk_style()
         self._build_ui()
+        self._fit_window()
+
         self._find_game_window()
         self._poll_log_queue()
-        self.root = root
-        self.templates_dir = get_templates_dir()
 
+        # 原来定义了 on_closing 却没绑定，点 × 时工作线程不会被要求停止
+        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+
+    # ---------- DPI 与字体 ----------
+    def _apply_dpi_scaling(self):
+        """按系统 DPI 设置 tk 缩放，返回相对 96 DPI 的倍率
+
+        tk 的 scaling 单位是「每磅多少像素」，96 DPI 下应为 96/72≈1.333。
+        125% 缩放时系统 DPI 是 120，scaling 应为 1.667。
+        """
+        try:
+            dpi = float(self.root.winfo_fpixels("1i"))
+        except Exception:
+            dpi = 96.0
+        if dpi <= 0:
+            dpi = 96.0
+
+        self.root.tk.call("tk", "scaling", dpi / 72.0)
+        return dpi / 96.0
+
+    def _build_fonts(self):
+        return {
+            "title": (FONT_FAMILY, 16, "bold"),
+            "normal": (FONT_FAMILY, 9),
+            "small": (FONT_FAMILY, 8),
+            "button": (FONT_FAMILY, 11, "bold"),
+            "log": (FONT_MONO, 9),
+        }
+
+    def _setup_ttk_style(self):
+        """ttk 控件不跟随 tk 字体设置，需要单独指定，否则 Combobox 会显得矮一截"""
+        style = ttk.Style()
+        try:
+            style.configure("TCombobox", font=self.fonts["normal"])
+        except Exception:
+            pass
+
+    def _scaled(self, value):
+        """设计像素 -> 当前 DPI 下的实际像素"""
+        return int(round(value * self.dpi_scale))
+
+    @staticmethod
+    def _get_templates_dir():
+        if getattr(sys, "frozen", False):
+            base = sys._MEIPASS
+        else:
+            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(base, "templates")
 
     # ---------- 界面布局 ----------
     def _build_ui(self):
-        
-        # 标题
-        tk.Label(self.root, text="异环自动钓鱼工具", font=("Microsoft YaHei", 16, "bold")).pack(pady=10)
+        fonts = self.fonts
+        pad = self._scaled(15)
+        gap = self._scaled(5)
+        wrap = self._scaled(DESIGN_WIDTH - 70)
 
-        # 指导信息框
-        guide_frame = tk.LabelFrame(self.root, text="使用说明", font=("Microsoft YaHei", 9), padx=10, pady=5)
-        guide_frame.pack(fill="x", padx=15, pady=5)
-        guide_text = (
-            "1. 确保异环游戏窗口已打开，角色站在钓鱼点旁,并且进入准备钓鱼的状态(按F抛竿的环节)\n"
-            "2. 输入钓鱼次数，点击「开始钓鱼」\n"
-            "3. 程序在后台自动运行，不会抢占你的前台窗口\n"
-            "4. 可随时点击「停止」强制结束当前任务\n"
-            "5.请在1920*1080或1280*720分辨率下使用,1920*1080效果更好\n"
-            "6.请以管理员身份运行该程序"
+        tk.Label(
+            self.root, text="异环自动钓鱼工具", font=fonts["title"]
+        ).pack(pady=self._scaled(10))
+
+        guide_frame = tk.LabelFrame(
+            self.root, text="使用说明", font=fonts["normal"],
+            padx=self._scaled(10), pady=gap
         )
-        tk.Label(guide_frame, text=guide_text, justify="left", font=("Microsoft YaHei", 9), fg="#555").pack()
+        guide_frame.pack(fill="x", padx=pad, pady=gap)
+        tk.Label(
+            guide_frame, text=GUIDE_TEXT, justify="left",
+            font=fonts["normal"], fg="#555", wraplength=wrap
+        ).pack(anchor="w")
 
-        # 状态与输入
         ctrl_frame = tk.Frame(self.root)
-        ctrl_frame.pack(fill="x", padx=15, pady=10)
+        ctrl_frame.pack(fill="x", padx=pad, pady=self._scaled(10))
 
-        # 窗口状态
-        self.lbl_window = tk.Label(ctrl_frame, text="正在查找游戏窗口...", font=("Microsoft YaHei", 9), fg="gray")
-        self.lbl_window.pack(anchor="w", pady=(0, 5))
+        self.lbl_window = tk.Label(
+            ctrl_frame, text="正在查找游戏窗口...",
+            font=fonts["normal"], fg="gray", anchor="w", justify="left",
+            wraplength=wrap
+        )
+        self.lbl_window.pack(fill="x", pady=(0, gap))
 
-        # 进程名称输入（替代原来的窗口标题）
         title_frame = tk.Frame(ctrl_frame)
-        title_frame.pack(anchor="w", pady=(0, 5))
-        tk.Label(title_frame, text="进程名称：", font=("Microsoft YaHei", 9)).pack(side="left")
-        self.entry_title = tk.Entry(title_frame, width=25, font=("Microsoft YaHei", 9))
-        self.entry_title.insert(0, "HTGame.exe")   
+        title_frame.pack(fill="x", pady=(0, gap))
+        tk.Label(title_frame, text="进程名称：", font=fonts["normal"]).pack(side="left")
+        self.entry_title = tk.Entry(title_frame, width=25, font=fonts["normal"])
+        self.entry_title.insert(0, "HTGame.exe")
         self.entry_title.pack(side="left")
-        tk.Label(title_frame, text="（如 HTGame.exe,在任务管理器中点击对应进程的属性查看）", font=("Microsoft YaHei", 8), fg="gray").pack(side="left", padx=(3, 0))
+        tk.Label(
+            title_frame, text="（在任务管理器 → 详细信息 → 属性中查看）",
+            font=fonts["small"], fg="gray"
+        ).pack(side="left", padx=(self._scaled(3), 0))
 
-        # 次数输入
         input_frame = tk.Frame(ctrl_frame)
-        input_frame.pack(anchor="w")
-        tk.Label(input_frame, text="钓鱼次数：", font=("Microsoft YaHei", 9)).pack(side="left")
-        self.entry_count = tk.Entry(input_frame, width=8, font=("Microsoft YaHei", 9))
+        input_frame.pack(fill="x", pady=(0, gap))
+        tk.Label(input_frame, text="钓鱼次数：", font=fonts["normal"]).pack(side="left")
+        self.entry_count = tk.Entry(input_frame, width=8, font=fonts["normal"])
         self.entry_count.insert(0, "10")
         self.entry_count.pack(side="left")
-        tk.Label(input_frame, text="次", font=("Microsoft YaHei", 9)).pack(side="left", padx=(3, 0))
+        tk.Label(input_frame, text="次", font=fonts["normal"]).pack(
+            side="left", padx=(self._scaled(3), 0)
+        )
 
-        # 截图方式选择
         capture_frame = tk.Frame(ctrl_frame)
-        capture_frame.pack(anchor="w", pady=(5, 0))
-        tk.Label(capture_frame, text="截图方式：", font=("Microsoft YaHei", 9)).pack(side="left")
+        capture_frame.pack(fill="x")
+        tk.Label(capture_frame, text="截图方式：", font=fonts["normal"]).pack(side="left")
         self.capture_method_var = tk.StringVar(value="printwindow")
         self.combo_capture = ttk.Combobox(
             capture_frame,
             textvariable=self.capture_method_var,
             values=["printwindow", "dxcam"],
             state="readonly",
-            width=15
+            width=15,
+            font=fonts["normal"],
         )
-        self.combo_capture.pack(side="left", padx=5)
-        tk.Label(capture_frame, text="（使用dxcam时,游戏窗口不可被遮挡）", font=("Microsoft YaHei", 8), fg="gray").pack(side="left")
+        self.combo_capture.pack(side="left", padx=gap)
+        tk.Label(
+            capture_frame, text="（dxcam 需窗口不被遮挡）",
+            font=fonts["small"], fg="gray"
+        ).pack(side="left")
 
-        # 开始/停止按钮（同一个按钮切换）
         self.btn_toggle = tk.Button(
             self.root,
             text="开始钓鱼",
-            font=("Microsoft YaHei", 11, "bold"),
+            font=fonts["button"],
             bg="#4CAF50",
             fg="white",
             activebackground="#45a049",
             width=16,
             height=1,
             command=self._on_toggle,
-            cursor="hand2"
+            cursor="hand2",
         )
-        self.btn_toggle.pack(pady=10)
+        self.btn_toggle.pack(pady=self._scaled(10))
 
-        # 日志输出框
-        log_frame = tk.LabelFrame(self.root, text="运行日志", font=("Microsoft YaHei", 9), padx=5, pady=5)
-        log_frame.pack(fill="both", expand=True, padx=15, pady=(0, 10))
+        log_frame = tk.LabelFrame(
+            self.root, text="运行日志", font=fonts["normal"],
+            padx=gap, pady=gap
+        )
+        log_frame.pack(fill="both", expand=True, padx=pad, pady=(0, self._scaled(10)))
 
         self.txt_log = scrolledtext.ScrolledText(
             log_frame,
             state="disabled",
             wrap="word",
-            font=("Consolas", 9),
-            height=10
+            font=fonts["log"],
+            height=10,
         )
         self.txt_log.pack(fill="both", expand=True)
 
+    def _fit_window(self):
+        """按内容所需尺寸设定窗口，并限制在屏幕范围内"""
+        self.root.update_idletasks()
+
+        width = max(self._scaled(DESIGN_WIDTH), self.root.winfo_reqwidth())
+        height = max(self._scaled(DESIGN_HEIGHT), self.root.winfo_reqheight())
+
+        screen_width = self.root.winfo_screenwidth()
+        screen_height = self.root.winfo_screenheight()
+        width = min(width, screen_width - self._scaled(40))
+        height = min(height, screen_height - self._scaled(80))
+
+        x = max(0, (screen_width - width) // 2)
+        y = max(0, (screen_height - height) // 3)
+        self.root.geometry("%dx%d+%d+%d" % (width, height, x, y))
+        self.root.minsize(self._scaled(520), self._scaled(420))
+
     # ---------- 查找游戏窗口 ----------
     def _find_game_window(self):
-        proc_name = self.entry_title.get().strip()
-        self.hwnd = find_window_by_process_name(proc_name)
+        process_name = self.entry_title.get().strip()
+        self.hwnd = find_window_by_process_name(process_name)
         if self.hwnd:
-            # 显示分辨率信息
             try:
-                w, h = get_window_client_size(self.hwnd)
-                res_text = f"分辨率 {w}x{h}"
+                width, height = get_window_client_size(self.hwnd)
+                if width <= 0 or height <= 0:
+                    resolution = "窗口已最小化"
+                else:
+                    resolution = "分辨率 %dx%d" % (width, height)
             except Exception:
-                res_text = "分辨率未知"
+                resolution = "分辨率未知"
             self.lbl_window.config(
-                text=f"✅ 已找到进程 {proc_name} (HWND:{self.hwnd}, {res_text})", fg="green"
+                text="已找到进程 %s（HWND:%s，%s）" % (process_name, self.hwnd, resolution),
+                fg="green",
             )
         else:
             self.lbl_window.config(
-                text=f"❌ 未找到进程 {proc_name}，请确认游戏已运行", fg="red"
+                text="未找到进程 %s，请确认游戏已运行" % process_name,
+                fg="red",
             )
 
-    # ---------- 按钮点击 ----------
+    # ---------- 按钮 ----------
     def _on_toggle(self):
         if self.fisher and self.fisher.is_running():
             self._stop_fishing()
         else:
             self._start_fishing()
 
-    # ---------- 开始钓鱼 ----------
     def _start_fishing(self):
         self._find_game_window()
         if self.hwnd is None:
@@ -183,30 +288,33 @@ class FisherGUI:
             messagebox.showerror("错误", "请输入有效的正整数作为钓鱼次数")
             return
 
-        # 创建 Fisher 实例时传入截图方式
-        try:
-            if not os.path.exists(self.templates_dir):
-                messagebox.showerror("错误", f"模板目录不存在：{self.templates_dir}")
-                return
-            capture_method = self.capture_method_var.get()
-            self.fisher = Fisher(self.hwnd, self.templates_dir, threshold=0.75, capture_method=capture_method)
-        except RuntimeError as e:
-            messagebox.showerror("分辨率不支持", str(e))
+        if not os.path.exists(self.templates_dir):
+            messagebox.showerror("错误", "模板目录不存在：%s" % self.templates_dir)
             return
 
-        # 切换按钮为停止状态
+        capture_method = self.capture_method_var.get()
+        try:
+            self.fisher = Fisher(
+                self.hwnd, self.templates_dir,
+                threshold=0.75, capture_method=capture_method
+            )
+        except RuntimeError as error:
+            # 分辨率不是 16:9、或缺少必需模板，都会走到这里
+            messagebox.showerror("无法开始", str(error))
+            return
+
         self.btn_toggle.config(text="停止钓鱼", bg="#f44336", activebackground="#d32f2f")
         self.entry_count.config(state="disabled")
         self.entry_title.config(state="disabled")
-        self.combo_capture.config(state="disabled")   
+        self.combo_capture.config(state="disabled")
 
-        # 清空日志
         self.txt_log.config(state="normal")
         self.txt_log.delete("1.0", "end")
         self.txt_log.config(state="disabled")
 
-        # 启动后台线程，并重定向 stdout
-        self.fisher_thread = threading.Thread(target=self._fisher_worker, args=(count,), daemon=True)
+        self.fisher_thread = threading.Thread(
+            target=self._fisher_worker, args=(count,), daemon=True
+        )
         self.fisher_thread.start()
 
     def _fisher_worker(self, count):
@@ -214,14 +322,12 @@ class FisherGUI:
         sys.stdout = QueueWriter(self.log_queue)
         try:
             self.fisher.run(count)
-        except Exception as e:
-            print(f"[异常] {e}")
+        except Exception as error:
+            print("[异常] %s" % error)
         finally:
             sys.stdout = old_stdout
-            # 任务结束后，在主线程恢复按钮状态
             self.root.after(0, self._on_fishing_finished)
 
-    # ---------- 停止钓鱼 ----------
     def _stop_fishing(self):
         if self.fisher:
             self.fisher.stop()
@@ -230,45 +336,50 @@ class FisherGUI:
         self.btn_toggle.config(text="开始钓鱼", bg="#4CAF50", activebackground="#45a049")
         self.entry_count.config(state="normal")
         self.entry_title.config(state="normal")
-        self.combo_capture.config(state="normal")   
+        self.combo_capture.config(state="normal")
 
-    # ---------- 日志轮询（主线程）----------
+    # ---------- 日志 ----------
     def _poll_log_queue(self):
         while True:
             try:
-                msg = self.log_queue.get_nowait()
-                self._append_log(msg)
+                message = self.log_queue.get_nowait()
             except queue.Empty:
                 break
-        self.root.after(100, self._poll_log_queue)
+            self._append_log(message)
+        self._poll_job = self.root.after(100, self._poll_log_queue)
 
-    def _append_log(self, msg):
+    def _append_log(self, message):
         self.txt_log.config(state="normal")
-        self.txt_log.insert("end", msg + "\n")
+        self.txt_log.insert("end", message + "\n")
         self.txt_log.see("end")
         self.txt_log.config(state="disabled")
 
     def on_closing(self):
-        """窗口关闭时停止线程"""
+        # 先撤掉定时轮询，否则 destroy 之后回调还会触发，控制台会刷 invalid command name
+        if self._poll_job is not None:
+            self.root.after_cancel(self._poll_job)
+            self._poll_job = None
+
         if self.fisher and self.fisher.is_running():
             self.fisher.stop()
             if self.fisher_thread:
                 self.fisher_thread.join(timeout=1)
         self.root.destroy()
 
+
 def main():
     try:
         root = tk.Tk()
-        app = FisherGUI(root)
+        FisherGUI(root)
         root.mainloop()
-    except Exception as e:
-        # 将错误写入当前目录下的 error.log
-        with open("error.log", "w") as f:
-            f.write(traceback.format_exc())
-        # 也可以弹窗显示
-        import tkinter.messagebox as msg
-        msg.showerror("启动错误", f"程序启动失败：{e}\n请检查 error.log 文件")
+    except Exception as error:
+        with open("error.log", "w", encoding="utf-8") as file:
+            file.write(traceback.format_exc())
+        messagebox.showerror(
+            "启动错误",
+            "程序启动失败：%s\n请检查 error.log" % error
+        )
+
 
 if __name__ == "__main__":
     main()
-
