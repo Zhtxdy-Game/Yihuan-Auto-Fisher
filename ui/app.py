@@ -121,9 +121,14 @@ class FisherGUI:
     @staticmethod
     def _get_templates_dir():
         if getattr(sys, "frozen", False):
-            base = sys._MEIPASS
-        else:
-            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            # 优先用 exe 同级目录：用户想改模板直接替换 png 即可，不用拆包
+            base = os.path.dirname(sys.executable)
+            external = os.path.join(base, "templates")
+            if os.path.isdir(external):
+                return external
+            # 兼容没外置模板的旧包
+            return os.path.join(sys._MEIPASS, "templates")
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         return os.path.join(base, "templates")
 
     @staticmethod
