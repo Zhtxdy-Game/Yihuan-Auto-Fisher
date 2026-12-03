@@ -20,17 +20,15 @@ class Fisher:
     STATE_FIGHTING = "fighting"
     STATE_SUCCESS  = "success"
 
-    # 溜鱼区域 [x, y, width, height]，键为锚点缩放倍率
-    # 1.0 -> 1280x720，1.5 -> 1920x1080，两个值均为实机校准结果
-    # 其他分辨率按最近锚点等比换算（见 _fight_region）
-    FIGHT_REGIONS = {
-        1.0: [400, 65, 500, 30],
-        1.5: [600, 90, 750, 40],
-    }
+    # 溜鱼区域：以 1280x720 为基底，任意 16:9 分辨率等比换算
+    # 实测进度条会随游戏视角平移（720p 上观察到 100px 以上的位移），
+    # 所以 ROI 需要留足裕量，把两端图标也包进来（图标靠形状过滤排除）
+    FIGHT_REGION_BASE = [300, 45, 750, 60]
     DEADZONE         = 10      # 实际像素，不再随分辨率缩放（实测两种分辨率下均可用）
     LOOP_INTERVAL    = 0.005   # 溜鱼阶段主循环等待，控制频率主要受截图耗时限制
     CHECK_INTERVAL   = 0.1     # 成功/逃脱检测节流
     SLIDER_MEMORY_FRAMES = 15  # 滑条丢失后沿用上一位置的帧数
+    BAR_MEMORY_FRAMES    = 10  # 绿条丢失后沿用上一位置的帧数，超过就放弃本帧控制
     FIGHT_TIMEOUT = 50
     WAITING_TIMEOUT = 15
 
@@ -149,22 +147,17 @@ class Fisher:
         return self._running
 
     def _fight_region(self):
-        """按当前缩放倍率取溜鱼区域，返回**实际像素**矩形
+        """溜鱼区域，返回**实际像素**矩形
 
-        以最近的锚点分辨率为基准等比换算，调用方应配合 profile.crop_abs 使用。
+        统一走 1280x720 基底换算（P2 起不再保留锚点原值），
+        调用方应配合 profile.crop_abs 使用。
         """
-        _, base_rect, ratio = self.profile.pick_anchor(self.FIGHT_REGIONS)
-        x, y, w, h = base_rect
-        return [
-            int(round(x * ratio)),
-            int(round(y * ratio)),
-            int(round(w * ratio)),
-            int(round(h * ratio)),
-        ]
+        return list(self.profile.rect(self.FIGHT_REGION_BASE))
 
     def _handle_ready(self, screenshot):
+        # ready 图标在不同版本/分辨率下尺寸有偏差，保留多尺度搜索（原来就是靠它才命中）
         success, loc, scale, conf = find_template(
-            screenshot, self.templates_mat['ready'], scales=[1.0], threshold=self.threshold
+            screenshot, self.templates_mat['ready'], threshold=self.threshold
         )
         if success:
             for _ in range(3):
@@ -177,7 +170,7 @@ class Fisher:
             self._wait_start = time.time()
 
         success, loc, scale, conf = find_template(
-            screenshot, self.templates_mat['biting'], scales=[1.0], threshold=self.threshold
+            screenshot, self.templates_mat['biting'], threshold=self.threshold
         )
         if success:
             for _ in range(3):
@@ -208,6 +201,7 @@ class Fisher:
             self._last_target = None
             self._last_slider = None
             self._slider_miss = 0
+            self._bar_miss = 0
             self._last_check = 0.0
             self._current_key = None
 
@@ -239,6 +233,16 @@ class Fisher:
         if bar is not None:
             left_x, right_x = bar
             self._last_target = (left_x + right_x) / 2.0
+            self._bar_miss = 0
+        else:
+            # 进度条会随视角平移，可能暂时移出 ROI；沿用旧值一小会儿，之后必须放弃，
+            # 否则会拿过时的中心点一直往一个方向按，表现为「一直往某边滑」
+            self._bar_miss += 1
+            if self._bar_miss > self.BAR_MEMORY_FRAMES:
+                self._last_target = None
+                self._last_slider = None
+                self._release_key()
+                return
 
         if self._last_target is None:
             # 还没见过有效区间，这一帧不动作，等下一帧
@@ -291,7 +295,8 @@ class Fisher:
         if escape_template is None:
             return False
         matched, _, _, _ = find_template(
-            screenshot, escape_template, scales=[1.0], threshold=0.65
+            screenshot, escape_template,
+            scales=[0.9, 1.0, 1.1], threshold=0.65
         )
         return matched
 
@@ -300,7 +305,8 @@ class Fisher:
         if success_template is None:
             return False
         matched, _, _, _ = find_template(
-            screenshot, success_template, scales=[1.0], threshold=0.75
+            screenshot, success_template,
+            scales=[0.9, 1.0, 1.1], threshold=0.75
         )
         return matched
 

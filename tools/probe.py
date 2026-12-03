@@ -156,12 +156,7 @@ def main():
     green_box = detect_green_bar(frame)
     slider_box = detect_slider(frame, green_box)
 
-    _, base_rect, ratio = profile.pick_anchor(Fisher.FIGHT_REGIONS)
-    x, y, w, h = base_rect
-    roi = (
-        int(round(x * ratio)), int(round(y * ratio)),
-        int(round(w * ratio)), int(round(h * ratio)),
-    )
+    roi = profile.rect(Fisher.FIGHT_REGION_BASE)
 
     canvas = frame.copy()
     draw_box(canvas, roi, RED, "ROI")

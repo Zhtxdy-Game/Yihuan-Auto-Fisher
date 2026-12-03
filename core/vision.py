@@ -81,18 +81,23 @@ def find_template(screenshot, template_path, scales=None, threshold=0.6, method=
 
 def _longest_true_run(flags):
     """返回最长连续 True 段的 (start, end)，全 False 时返回 None"""
-    if not flags.any():
+    runs = _true_runs(flags)
+    if not runs:
         return None
+    return max(runs, key=lambda run: run[1] - run[0])
+
+
+def _true_runs(flags):
+    """返回所有连续 True 段 [(start, end), ...]，end 为开区间"""
+    if not flags.any():
+        return []
 
     padded = np.concatenate(([False], flags, [False]))
     edges = np.flatnonzero(np.diff(padded.astype(np.int8)))
-    if len(edges) < 2:
-        return None
-
-    starts = edges[0::2]
-    ends = edges[1::2]
-    index = int((ends - starts).argmax())
-    return int(starts[index]), int(ends[index] - 1)
+    return [
+        (int(start), int(end))
+        for start, end in zip(edges[0::2], edges[1::2])
+    ]
 
 
 def find_green_bar(roi):
@@ -110,15 +115,18 @@ def find_green_bar(roi):
     mask = (green > 120) & (green > red + 40) & (green > blue + 40)
     columns = mask.sum(axis=0)
 
-    min_height = max(2, int(roi.shape[0] * 0.05))
+    min_height = max(2, int(roi.shape[0] * 0.04))
     return _longest_true_run(columns >= min_height)
 
 
 def find_slider(roi):
     """
-    在溜鱼 ROI 内定位滑条（暖白色亮条）
+    在溜鱼 ROI 内定位滑条（暖白色细竖条）
     返回滑条中心 x（相对 ROI，浮点）；未找到返回 None
-    用加权质心而不是 argmax，避免单列噪声让读数来回跳
+
+    坑：进度条两端的圆形图标（鱼耐力金色 / 鱼线青色）也满足暖白阈值，
+    而且比滑条更高，列统计上会压过滑条。所以先按列像素数排序逐个试，
+    用「宽度」把圆形图标筛掉——滑条只有 3~5px 宽，图标有 40px。
     """
     if roi is None or roi.size == 0:
         return None
@@ -138,17 +146,33 @@ def find_slider(roi):
     if columns.size == 0:
         return None
 
-    min_height = max(3, int(roi.shape[0] * 0.15))
+    min_height = max(3, int(roi.shape[0] * 0.12))
     if columns.max() < min_height:
         return None
 
-    peak = int(columns.argmax())
-    low = max(0, peak - 4)
-    high = min(columns.size, peak + 5)
-    weights = columns[low:high].astype(float)
+    # 滑条只有 3~5px 宽，两端圆形图标有 40px，靠「连续段宽度」筛掉图标。
+    # 不能先按列高度排序再取前几个：图标又高又宽，会把滑条挤出候选。
+    max_width = max(10, int(columns.size * 0.02))
+    edge = min_height * 0.5
+
+    best = None
+    for start, end in _true_runs(columns >= edge):
+        if end - start > max_width:
+            continue
+        score = int(columns[start:end].max())
+        if score < min_height:
+            continue
+        if best is None or score > best[0]:
+            best = (score, start, end)
+
+    if best is None:
+        return None
+
+    _, start, end = best
+    weights = columns[start:end].astype(float)
     total = weights.sum()
     if total <= 0:
-        return float(peak)
+        return float(start)
 
-    offsets = np.arange(low, high)
+    offsets = np.arange(start, end)
     return float((offsets * weights).sum() / total)
