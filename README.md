@@ -31,12 +31,28 @@ python main.py
 ## 目录结构
 ```
 main.py            程序入口
-core/              核心能力：截图、视觉识别、输入注入、窗口工具、分辨率换算
+core/              核心能力：截图、视觉识别、输入注入、人性化、分辨率换算
 game/yihuan/       异环适配：钓鱼状态机、伪激活控制器
 ui/                界面
 tools/             调试工具（probe.py 用于校准进度条位置）
 templates/         图像模板资源
 ```
+
+## 人性化（反检测）
+
+`core/humanizer.py` 把固定节拍改成随机节奏，与游戏逻辑无关，可直接复用到其他项目：
+
+```python
+from core.humanizer import Humanizer
+
+h = Humanizer("light")            # 关闭 / light / medium
+h.sleep(0.1)                      # 0.1s ± 20%
+h.count(3, 4)                     # 随机 3~4 次
+for x, y in h.path((100, 100), (500, 300)):
+    move_cursor(x, y)             # 贝塞尔轨迹
+```
+
+界面上可选强度，默认「轻」。关闭时行为与旧版完全一致。
 
 ## 常见问题
 

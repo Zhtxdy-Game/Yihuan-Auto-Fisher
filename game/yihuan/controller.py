@@ -8,6 +8,7 @@ import win32gui
 import win32con
 import threading
 import time
+from core.humanizer import Humanizer
 from core.input import Keyboard
 
 
@@ -15,8 +16,9 @@ class YihuanController:
     WM_ACTIVATE = 0x0006
     WA_ACTIVE = 1
 
-    def __init__(self, hwnd):
+    def __init__(self, hwnd, humanizer=None):
         self.hwnd = hwnd
+        self.humanizer = humanizer if humanizer is not None else Humanizer("off")
         self._fake_activate_event = threading.Event()
         self._fake_activate_thread = None
 
@@ -58,7 +60,8 @@ class YihuanController:
     # 否则单次换键就会阻塞 200ms，控制必然滞后。伪激活交给守护线程维持。
     def press_key(self, vk_code, hold_ms=50):
         self.fake_activate()
-        Keyboard.press_key(self.hwnd, vk_code, method='message', hold_ms=hold_ms)
+        hold = int(round(self.humanizer.jitter(hold_ms / 1000.0) * 1000))
+        Keyboard.press_key(self.hwnd, vk_code, method='message', hold_ms=max(10, hold))
 
     def key_down(self, vk_code):
         win32gui.SendMessage(self.hwnd, win32con.WM_KEYDOWN, vk_code, 0)
@@ -70,4 +73,4 @@ class YihuanController:
         """后台鼠标点击（客户区坐标）"""
         from core.input import Mouse
         self.fake_activate()
-        Mouse.click_client(self.hwnd, x, y, method='message')
+        Mouse.click_client(self.hwnd, x, y, method='message', humanizer=self.humanizer)

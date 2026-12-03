@@ -1,5 +1,6 @@
 import time
 
+from core.humanizer import Humanizer
 from core.scaling import ScaleProfile
 from core.screencap import capture
 from core.templates import TemplateSet
@@ -32,14 +33,17 @@ class Fisher:
     LOG_INTERVAL     = 0.5     # 溜鱼控制日志间隔（用于实机调参）
     SLIDER_MEMORY_FRAMES = 15  # 滑条丢失后沿用上一位置的帧数
     BAR_MEMORY_FRAMES    = 10  # 绿条丢失后沿用上一位置的帧数，超过就放弃本帧控制
+    CAST_MIN = 3               # 抛竿连按 F 的最少次数
+    CAST_MAX = 4               # 抛竿连按 F 的最多次数
     FIGHT_TIMEOUT = 50
     WAITING_TIMEOUT = 15
 
-    def __init__(self, hwnd, templates_dir, threshold=0.75,capture_method='printwindow'):
+    def __init__(self, hwnd, templates_dir, threshold=0.75, capture_method='printwindow', humanizer=None):
         self.hwnd = hwnd
         self.templates_dir = templates_dir
         self.threshold = threshold
-        self.controller = YihuanController(hwnd)
+        self.humanizer = humanizer if humanizer is not None else Humanizer("off")
+        self.controller = YihuanController(hwnd, self.humanizer)
 
         self.state = self.STATE_READY
         self.done = False
@@ -157,6 +161,13 @@ class Fisher:
         """
         return list(self.profile.rect(self.FIGHT_REGION_BASE))
 
+    def _cast(self):
+        """抛竿：连按 F，次数与间隔都做随机化，避免固定节拍"""
+        count = self.humanizer.count(self.CAST_MIN, self.CAST_MAX)
+        for _ in range(count):
+            self.controller.press_key(VK_F, hold_ms=50)
+            time.sleep(self.humanizer.jitter(0.1))
+
     def _handle_ready(self, screenshot):
         # 模板已按当前分辨率缩放，只需小范围容差；实机 UI 尺寸会有几个百分点的浮动
         success, loc, scale, conf = find_template(
@@ -164,9 +175,7 @@ class Fisher:
             scales=[0.9, 1.0, 1.1], threshold=self.threshold
         )
         if success:
-            for _ in range(3):
-                self.controller.press_key(VK_F, hold_ms=50)
-                time.sleep(0.1)
+            self._cast()
             self.state = self.STATE_WAITING
 
     def _handle_waiting(self, screenshot):
@@ -178,9 +187,7 @@ class Fisher:
             scales=[0.9, 1.0, 1.1], threshold=self.threshold
         )
         if success:
-            for _ in range(3):
-                self.controller.press_key(VK_F, hold_ms=50)
-                time.sleep(0.1)
+            self._cast()
             self.state = self.STATE_FIGHTING
             if hasattr(self, '_wait_start'):
                 delattr(self, '_wait_start')
@@ -352,7 +359,7 @@ class Fisher:
         return matched
 
     def _handle_success(self, screenshot):
-        time.sleep(0.3)
+        self.humanizer.sleep(0.3)
         self.controller.press_key(VK_ESC, hold_ms=50)
         self.state = self.STATE_READY
         self.done = True

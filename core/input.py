@@ -10,6 +10,7 @@
 import time
 import win32gui
 import win32con
+import win32api
 import ctypes
 from ctypes import wintypes
 
@@ -72,7 +73,25 @@ class Mouse:
             user32.SetCursorPos(x, y)
 
     @staticmethod
-    def click_abs(hwnd, x, y, button='left', method='message', hold_ms=50, activate=True):
+    def _move_humanized(x, y, humanizer=None):
+        """把光标沿贝塞尔轨迹移到目标点；未开启人性化时直接瞬移"""
+        if humanizer is None or not humanizer.enabled:
+            user32.SetCursorPos(x, y)
+            return
+
+        try:
+            start = win32api.GetCursorPos()
+        except Exception:
+            user32.SetCursorPos(x, y)
+            return
+
+        dx, dy = humanizer.landing_offset()
+        for point_x, point_y in humanizer.path(start, (x + dx, y + dy)):
+            user32.SetCursorPos(point_x, point_y)
+            time.sleep(humanizer.move_interval())
+
+    @staticmethod
+    def click_abs(hwnd, x, y, button='left', method='message', hold_ms=50, activate=True, humanizer=None):
         """
         在屏幕绝对坐标 (x, y) 处点击鼠标
         hwnd: 目标窗口句柄（用于消息方式或激活窗口）
@@ -80,6 +99,7 @@ class Mouse:
         method: 'message' | 'sendinput' | 'keybd_event'
         hold_ms: 按下到释放的间隔（毫秒）
         activate: 如果 method 为硬件模拟，是否先激活窗口
+        humanizer: core.humanizer.Humanizer，用于轨迹与按压时长抖动
         """
         if method == 'message':
             # 后台消息：坐标应为客户区坐标
@@ -105,10 +125,13 @@ class Mouse:
             else:
                 print("[Mouse.click_abs] 消息方式需要有效的 hwnd")
         else:
-            # 硬件模拟：先移动鼠标到目标位置
-            user32.SetCursorPos(x, y)
+            # 硬件模拟：沿轨迹移动光标，按压时长也做随机化
+            Mouse._move_humanized(x, y, humanizer)
             time.sleep(0.01)
-            # 执行点击（sendinput 或 keybd_event）
+
+            if humanizer is not None:
+                hold_ms = int(round(humanizer.jitter(hold_ms / 1000.0) * 1000))
+
             if method == 'sendinput':
                 Mouse._sendinput_click(button, hold_ms)
             elif method == 'keybd_event':
@@ -164,7 +187,7 @@ class Mouse:
             user32.keybd_event(0x02, 0, 0x0002, 0)  # 右键释放
 
     @staticmethod
-    def click_client(hwnd, cx, cy, button='left', method='message', hold_ms=50, activate=True):
+    def click_client(hwnd, cx, cy, button='left', method='message', hold_ms=50, activate=True, humanizer=None):
         """
         在客户区坐标 (cx, cy) 处点击（不进行坐标转换）
         适用于后台消息，直接使用客户区坐标
@@ -182,7 +205,11 @@ class Mouse:
         else:
             # 硬件模拟：需要将客户区坐标转为屏幕坐标
             screen_x, screen_y = client_to_screen(hwnd, cx, cy)
-            Mouse.click_abs(hwnd, screen_x, screen_y, button=button, method=method, hold_ms=hold_ms, activate=activate)
+            Mouse.click_abs(
+                hwnd, screen_x, screen_y,
+                button=button, method=method, hold_ms=hold_ms,
+                activate=activate, humanizer=humanizer
+            )
 
 # ============ 键盘类 ============
 class Keyboard:
@@ -246,9 +273,13 @@ class Keyboard:
     # 可扩展其他按键
 
 # ============ 统一接口（可选） ============
-def click(hwnd, x, y, button='left', method='message', hold_ms=50, activate=True):
+def click(hwnd, x, y, button='left', method='message', hold_ms=50, activate=True, humanizer=None):
     """鼠标点击的快捷方式"""
-    Mouse.click_abs(hwnd, x, y, button=button, method=method, hold_ms=hold_ms, activate=activate)
+    Mouse.click_abs(
+        hwnd, x, y,
+        button=button, method=method, hold_ms=hold_ms,
+        activate=activate, humanizer=humanizer
+    )
 
 def press_key(hwnd, vk_code, method='sendinput', hold_ms=50, activate=True):
     """键盘按键的快捷方式"""

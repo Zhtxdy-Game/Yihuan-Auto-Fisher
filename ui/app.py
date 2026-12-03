@@ -16,6 +16,7 @@ import tkinter as tk
 import traceback
 from tkinter import messagebox, scrolledtext, ttk
 
+from core.humanizer import Humanizer
 from core.winutil import (
     find_window_by_process_name,
     get_window_client_size,
@@ -41,6 +42,13 @@ GUIDE_TEXT = (
     "5. 支持任意 16:9 分辨率，1280x720 与 1920x1080 效果最好\n"
     "6. 请以管理员身份运行本程序"
 )
+
+# 界面显示 -> Humanizer 强度
+HUMANIZER_LABELS = {
+    "关闭": "off",
+    "轻": "light",
+    "中": "medium",
+}
 
 
 class QueueWriter:
@@ -198,6 +206,24 @@ class FisherGUI:
             font=fonts["small"], fg="gray"
         ).pack(side="left")
 
+        human_frame = tk.Frame(ctrl_frame)
+        human_frame.pack(fill="x", pady=(gap, 0))
+        tk.Label(human_frame, text="人性化：", font=fonts["normal"]).pack(side="left")
+        self.humanizer_var = tk.StringVar(value="轻")
+        self.combo_humanizer = ttk.Combobox(
+            human_frame,
+            textvariable=self.humanizer_var,
+            values=list(HUMANIZER_LABELS.keys()),
+            state="readonly",
+            width=15,
+            font=fonts["normal"],
+        )
+        self.combo_humanizer.pack(side="left", padx=gap)
+        tk.Label(
+            human_frame, text="（输入节奏随机化，降低机械特征）",
+            font=fonts["small"], fg="gray"
+        ).pack(side="left")
+
         self.btn_toggle = tk.Button(
             self.root,
             text="开始钓鱼",
@@ -293,10 +319,12 @@ class FisherGUI:
             return
 
         capture_method = self.capture_method_var.get()
+        level = HUMANIZER_LABELS.get(self.humanizer_var.get(), "light")
         try:
             self.fisher = Fisher(
                 self.hwnd, self.templates_dir,
-                threshold=0.75, capture_method=capture_method
+                threshold=0.75, capture_method=capture_method,
+                humanizer=Humanizer(level),
             )
         except RuntimeError as error:
             # 分辨率不是 16:9、或缺少必需模板，都会走到这里
@@ -307,6 +335,7 @@ class FisherGUI:
         self.entry_count.config(state="disabled")
         self.entry_title.config(state="disabled")
         self.combo_capture.config(state="disabled")
+        self.combo_humanizer.config(state="disabled")
 
         self.txt_log.config(state="normal")
         self.txt_log.delete("1.0", "end")
@@ -337,6 +366,7 @@ class FisherGUI:
         self.entry_count.config(state="normal")
         self.entry_title.config(state="normal")
         self.combo_capture.config(state="normal")
+        self.combo_humanizer.config(state="normal")
 
     # ---------- 日志 ----------
     def _poll_log_queue(self):
