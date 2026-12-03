@@ -3,7 +3,7 @@ import time
 from core.scaling import ScaleProfile
 from core.screencap import capture
 from core.templates import TemplateSet
-from core.vision import find_green_bar, find_slider, find_template
+from core.vision import find_green_bar, match_template_multi_scale, find_template
 from core.winutil import get_window_client_size
 from game.yihuan.controller import YihuanController
 
@@ -20,16 +20,13 @@ class Fisher:
     STATE_FIGHTING = "fighting"
     STATE_SUCCESS  = "success"
 
-    # 溜鱼区域：以 1280x720 为基底，任意 16:9 分辨率等比换算
-    # 实测进度条会随游戏视角平移（720p 上观察到 100px 以上的位移），
-    # 所以 ROI 需要留足裕量，把两端图标也包进来（图标靠形状过滤排除）
-    FIGHT_REGION_BASE = [300, 45, 750, 60]
-    DEADZONE         = 10      # 保留作参考，实际控制改用「安全区 + 脉冲」
+    # 溜鱼区域：以 1280x720 为基底
+    # 实测：ROI 放宽到 750px 会让滑条模板匹配大面积误匹配（2/6），
+    # 收窄到 500px 后回到 4/6，所以宁可窄一点，靠 bar 丢失兜底处理出界
+    FIGHT_REGION_BASE = [400, 60, 500, 40]
+    DEADZONE         = 10      # 安全区兜底：绿条太窄时至少留出 10px
     SAFE_MARGIN_RATIO = 0.18   # 安全区在绿条两端各内缩的比例
-    PULSE_MIN_MS     = 20      # 单次按键最短时长
-    PULSE_MAX_MS     = 45      # 单次按键最长时长（太长会冲过头）
-    PULSE_MS_PER_PX  = 0.15    # 每偏离 1px 增加的按键时长
-    PREDICT_SECONDS  = 0.12    # 按滑条速度前瞻的时间
+    SLIDER_THRESHOLD = 0.5     # 滑条模板匹配阈值（实测命中帧 0.59~0.88）
     LOOP_INTERVAL    = 0.005   # 溜鱼阶段主循环等待，控制频率主要受截图耗时限制
     CHECK_INTERVAL   = 0.1     # 成功/逃脱检测节流
     LOG_INTERVAL     = 0.5     # 溜鱼控制日志间隔（用于实机调参）
@@ -208,15 +205,12 @@ class Fisher:
             self._fight_start = time.time()
             self._last_bar = None
             self._last_slider = None
-            self._last_slider_time = None
-            self._slider_velocity = 0.0
             self._slider_miss = 0
             self._bar_miss = 0
             self._last_check = 0.0
             self._last_log = 0.0
             self._roi_origin = 0
             self._current_key = None
-            self._release_at = 0.0
 
         if time.time() - self._fight_start > self.FIGHT_TIMEOUT:
             print("[Fisher] 溜鱼超时")
@@ -261,7 +255,7 @@ class Fisher:
             self._release_key()
             return
 
-        slider_x = find_slider(roi, hint=self._last_slider)
+        slider_x = self._match_slider(roi)
         if slider_x is None:
             self._slider_miss += 1
             if self._slider_miss <= self.SLIDER_MEMORY_FRAMES and self._last_slider is not None:
@@ -272,74 +266,64 @@ class Fisher:
                 return
         else:
             self._slider_miss = 0
-
-        # 上一次脉冲还没走完就先等它走完，避免按住不放导致过冲
-        now = time.time()
-        if self._current_key is not None:
-            if now < self._release_at:
-                return
-            self._release_key()
-
-        # 速度估计 + 前瞻：滑条有惯性，等它真的越界再按键就已经晚了，
-        # 这是「在绿条旁边来回滑」的成因。
-        if self._last_slider is not None and self._last_slider_time is not None:
-            dt = now - self._last_slider_time
-            if 0.002 < dt < 0.25:
-                velocity = (slider_x - self._last_slider) / dt
-                self._slider_velocity = 0.6 * self._slider_velocity + 0.4 * velocity
-
-        predicted = slider_x + self._slider_velocity * self.PREDICT_SECONDS
-
-        if self._slider_miss == 0:
             self._last_slider = slider_x
-        self._last_slider_time = now
 
-        # 安全区：滑条只要还在绿条内（两端各内缩 18%）就不动。
-        # 原来用「中心点 ±10px」判定，等于要求滑条精确居中，
-        # 绿条宽 140px 时每帧都在微调，表现出来就是在绿条旁边来回滑。
+        # 安全区：滑条落在绿条内（两端各内缩 18%）就不按键。
+        # 若仍用「中心点 ±10px」，绿条宽 140px 时等于要求精确居中，会一直微调。
         bar_left, bar_right = self._last_bar
-        margin = max(6, int((bar_right - bar_left) * self.SAFE_MARGIN_RATIO))
+        margin = max(self.DEADZONE, int((bar_right - bar_left) * self.SAFE_MARGIN_RATIO))
         safe_left = bar_left + margin
         safe_right = bar_right - margin
 
-        if predicted < safe_left:
+        if slider_x < safe_left:
             direction = VK_D        # 滑条偏左，向右推
-            deviation = safe_left - predicted
-        elif predicted > safe_right:
+        elif slider_x > safe_right:
             direction = VK_A        # 滑条偏右，向左推
-            deviation = predicted - safe_right
         else:
             direction = None
-            deviation = 0.0
 
         if now - self._last_log >= self.LOG_INTERVAL:
             self._last_log = now
             origin = self._roi_origin
             print(
-                '[溜鱼] 绿条 %d~%d 滑条 %.0f 预测 %.0f 速度 %.0f 安全区 %d~%d -> %s'
+                '[溜鱼] 绿条 %d~%d 滑条 %.0f 安全区 %d~%d -> %s'
                 % (
-                    origin + bar_left, origin + bar_right,
-                    origin + slider_x, origin + predicted, self._slider_velocity,
+                    origin + bar_left, origin + bar_right, origin + slider_x,
                     origin + safe_left, origin + safe_right,
                     {VK_A: '按A', VK_D: '按D'}.get(direction, '保持'),
                 )
             )
 
         if direction is None:
+            self._release_key()
             return
 
-        pulse_ms = self.PULSE_MIN_MS + deviation * self.PULSE_MS_PER_PX
-        pulse_ms = int(min(self.PULSE_MAX_MS, max(self.PULSE_MIN_MS, pulse_ms)))
+        # 按住不放，直到方向反转（原逻辑）；切换时才发消息
+        if self._current_key != direction:
+            if self._current_key is not None:
+                self.controller.key_up(self._current_key)
+            self.controller.key_down(direction)
+            self._current_key = direction
 
-        self.controller.key_down(direction)
-        self._current_key = direction
-        self._release_at = now + pulse_ms / 1000.0
+    def _match_slider(self, roi):
+        """模板匹配滑条，返回相对 ROI 的中心 x；未命中返回 None"""
+        template = self.templates_mat.get('slider')
+        if template is None:
+            return None
+
+        matched, loc, scale, conf = match_template_multi_scale(
+            roi, template,
+            scales=[0.95, 1.0, 1.05], threshold=self.SLIDER_THRESHOLD
+        )
+        if not matched or loc is None:
+            return None
+
+        return float(loc[0] + int(template.shape[1] * scale) // 2)
 
     def _release_key(self):
         if self._current_key is not None:
             self.controller.key_up(self._current_key)
             self._current_key = None
-        self._release_at = 0.0
 
     def _finish_fight(self, success):
         self._release_key()
