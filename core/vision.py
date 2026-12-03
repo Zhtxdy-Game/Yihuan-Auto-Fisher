@@ -100,10 +100,13 @@ def _true_runs(flags):
     ]
 
 
-def find_green_bar(roi):
+def find_green_bar(roi, gap_tolerance=None):
     """
     在溜鱼 ROI 内定位有效区间（绿色条）
     返回 (left_x, right_x)：相对 ROI 的像素坐标；未找到返回 None
+
+    滑条压在绿条上时会把它切成两段（滑条不是绿色），所以要先合并小间隙，
+    否则最长段可能只是半条绿条，中心点会偏，控制就会出现来回摆。
     """
     if roi is None or roi.size == 0:
         return None
@@ -116,17 +119,51 @@ def find_green_bar(roi):
     columns = mask.sum(axis=0)
 
     min_height = max(2, int(roi.shape[0] * 0.04))
-    return _longest_true_run(columns >= min_height)
+    runs = _true_runs(columns >= min_height)
+    if not runs:
+        return None
+
+    if gap_tolerance is None:
+        gap_tolerance = max(6, int(roi.shape[1] * 0.013))
+
+    merged = [list(runs[0])]
+    for start, end in runs[1:]:
+        if start - merged[-1][1] <= gap_tolerance:
+            merged[-1][1] = end
+        else:
+            merged.append([start, end])
+
+    # 排除背景植被：进度条的绿条是水平实心条，某一行的绿色像素能覆盖整段宽度；
+    # 树叶/草地是零散分布的，任何一行都覆盖不满。不做这一步，
+    # 合并会把这些碎绿连成一片，反而比真绿条更长。
+    candidates = []
+    for start, end in merged:
+        width = end - start
+        if width <= 0:
+            continue
+        row_counts = mask[:, start:end].sum(axis=1)
+        if int(row_counts.max()) < width * 0.55:
+            continue
+        candidates.append((width, start, end))
+
+    if not candidates:
+        return None
+
+    _, start, end = max(candidates, key=lambda item: item[0])
+    return int(start), int(end - 1)
 
 
-def find_slider(roi):
+def find_slider(roi, hint=None):
     """
     在溜鱼 ROI 内定位滑条（暖白色细竖条）
     返回滑条中心 x（相对 ROI，浮点）；未找到返回 None
 
-    坑：进度条两端的圆形图标（鱼耐力金色 / 鱼线青色）也满足暖白阈值，
-    而且比滑条更高，列统计上会压过滑条。所以先按列像素数排序逐个试，
-    用「宽度」把圆形图标筛掉——滑条只有 3~5px 宽，图标有 40px。
+    hint: 上一帧的位置。优先在它附近取值，避免光照变化时跳到别的亮元素上。
+
+    坑一：进度条两端的圆形图标也满足暖白阈值且比滑条更高，
+          所以用「连续段宽度」筛掉（滑条 3~6px，图标 40px）。
+    坑二：滑条是半透明的，逆光时颜色会掉到接近天空色，
+          纯颜色阈值会漏检，需要靠 hint 跟踪兜底。
     """
     if roi is None or roi.size == 0:
         return None
@@ -143,36 +180,29 @@ def find_slider(roi):
         & (red >= green - 30)
     )
     columns = mask.sum(axis=0)
-    if columns.size == 0:
+    if columns.size == 0 or columns.max() < 3:
         return None
 
     min_height = max(3, int(roi.shape[0] * 0.12))
-    if columns.max() < min_height:
-        return None
+    max_width = max(8, int(columns.size * 0.012))
 
-    # 滑条只有 3~5px 宽，两端圆形图标有 40px，靠「连续段宽度」筛掉图标。
-    # 不能先按列高度排序再取前几个：图标又高又宽，会把滑条挤出候选。
-    max_width = max(10, int(columns.size * 0.02))
-    edge = min_height * 0.5
-
-    best = None
-    for start, end in _true_runs(columns >= edge):
-        if end - start > max_width:
+    candidates = []
+    for start, end in _true_runs(columns >= max(2, min_height * 0.5)):
+        width = end - start
+        if width < 1 or width > max_width:
             continue
         score = int(columns[start:end].max())
         if score < min_height:
             continue
-        if best is None or score > best[0]:
-            best = (score, start, end)
+        candidates.append(((start + end - 1) / 2.0, score))
 
-    if best is None:
+    if not candidates:
         return None
 
-    _, start, end = best
-    weights = columns[start:end].astype(float)
-    total = weights.sum()
-    if total <= 0:
-        return float(start)
+    if hint is not None:
+        limit = max(30.0, columns.size * 0.06)
+        near = [item for item in candidates if abs(item[0] - hint) <= limit]
+        if near:
+            return max(near, key=lambda item: item[1])[0]
 
-    offsets = np.arange(start, end)
-    return float((offsets * weights).sum() / total)
+    return max(candidates, key=lambda item: item[1])[0]

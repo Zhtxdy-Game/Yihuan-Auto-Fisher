@@ -1,0 +1,27 @@
+[Fisher] 开始自动钓鱼，共 10 次
+第 1/10 次
+本次钓鱼成功！
+第 2/10 次
+本次钓鱼成功！
+第 3/10 次
+本次钓鱼成功！
+第 4/10 次
+本次钓鱼成功！
+第 5/10 次
+===== 统计 =====
+总次数: 5
+成功: 4
+成功率: 80.0%
+[Fisher] 已停止
+[异常] OpenCV(5.0.0) D:\a\opencv-python\opencv-python\opencv\modules\core\src\alloc.cpp:73: error: (-4:Insufficient memory) Failed to allocate 17355520 bytes in function 'cv::OutOfMemoryError'
+
+OSError: exception: access violation reading 0xFFFFFFFFFFFFFFFF
+Exception ignored in: <function _compointer_base.__del__ at 0x0000022B63F63380>
+Traceback (most recent call last):
+  File "I:\Game_Automation_System\venv\Lib\site-packages\comtypes\_post_coinit\unknwn.py", line 288, in __del__
+    self.Release()  # type: ignore
+    ^^^^^^^^^^^^^^
+  File "I:\Game_Automation_System\venv\Lib\site-packages\comtypes\_post_coinit\unknwn.py", line 420, in Release
+    return self.__com_Release()  # type: ignore
+           ^^^^^^^^^^^^^^^^^^^^
+OSError: exception: access violation reading 0xFFFFFFFFFFFFFFFF
