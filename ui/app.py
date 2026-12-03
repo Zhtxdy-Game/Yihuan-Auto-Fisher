@@ -6,8 +6,8 @@ from tkinter import messagebox, scrolledtext
 import threading
 import queue
 from tkinter import ttk
-from fisher import Fisher
-from common import find_window_by_process_name, set_dpi_aware, get_window_client_size
+from game.yihuan.fisher import Fisher
+from core.winutil import find_window_by_process_name, set_dpi_aware, get_window_client_size
 
 
 # 程序入口最先执行：设置 DPI 感知
@@ -29,13 +29,13 @@ class QueueWriter:
 class FisherGUI:
     def __init__(self, root):
         def get_templates_dir():
-            """获取模板目录路径（兼容 PyInstaller 打包）"""
+            """获取模板目录路径（兼容 PyInstaller 打包与分层目录结构）"""
             if getattr(sys, 'frozen', False):
                 # 打包后的路径
                 base = sys._MEIPASS
             else:
-                # 开发环境
-                base = os.path.dirname(__file__)
+                # 开发环境：本文件位于 <root>/ui/app.py，模板在 <root>/templates
+                base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             return os.path.join(base, "templates")
         self.root = root
         self.root.title("Auto Fisher Tool")
@@ -51,7 +51,6 @@ class FisherGUI:
         self._find_game_window()
         self._poll_log_queue()
         self.root = root
-        self.templates_dir = os.path.join(os.path.dirname(__file__), "templates")
         self.templates_dir = get_templates_dir()
 
 

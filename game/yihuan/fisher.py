@@ -1,10 +1,10 @@
 import time
 import os
 import cv2
-from screencap import capture
-from vision import find_template, match_template_multi_scale
-from yihuan_controller import YihuanController
-from common import get_window_client_size
+from core.screencap import capture
+from core.vision import find_template, match_template_multi_scale
+from core.winutil import get_window_client_size
+from game.yihuan.controller import YihuanController
 
 VK_F = 0x46
 VK_ESC = 0x1B
@@ -26,7 +26,7 @@ class Fisher:
         "1280x720":  [400, 65, 500, 30],
     }
     DEADZONE      = 10
-    LOOP_INTERVAL = 0.04
+    LOOP_INTERVAL = 0.02
     FIGHT_TIMEOUT = 50
     WAITING_TIMEOUT = 15
 
@@ -314,7 +314,7 @@ class Fisher:
         self.done = True
 
     def _handle_success(self, screenshot):
-        time.sleep(0.2)
+        time.sleep(0.3)
         self.controller.press_key(VK_ESC, hold_ms=50)
         self.state = self.STATE_READY
         self.done = True

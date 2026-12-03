@@ -24,8 +24,19 @@
 ## 源码运行
 ```bash
 pip install -r requirements.txt
-python gui.py
-注意：`templates/` 文件夹必须与 `gui.py` 位于同一目录下。
+python main.py
+```
+注意：`templates/` 文件夹必须与 `main.py` 位于同一目录下。
+
+## 目录结构
+```
+main.py            程序入口
+core/              核心能力：截图、视觉识别、输入注入、窗口工具
+game/yihuan/       异环适配：钓鱼状态机、伪激活控制器
+ui/                界面
+templates/         图像模板资源
+```
+
 ## 常见问题
 
 **Q: 提示"未找到进程 HTGame.exe"？**  

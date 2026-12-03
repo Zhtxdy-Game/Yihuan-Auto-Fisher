@@ -2,11 +2,11 @@
 
 
 a = Analysis(
-    ['gui.py'],
+    ['main.py'],
     pathex=['.'],
     binaries=[],
     datas=[('templates', 'templates')],
-    hiddenimports=[],
+    hiddenimports=['dxcam'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

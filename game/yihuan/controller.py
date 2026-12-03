@@ -8,7 +8,7 @@ import win32gui
 import win32con
 import threading
 import time
-from input import Keyboard
+from core.input import Keyboard
 
 
 class YihuanController:
@@ -71,7 +71,7 @@ class YihuanController:
 
     def click(self, x, y):
         """后台鼠标点击（客户区坐标）"""
-        from input import Mouse
+        from core.input import Mouse
         self.fake_activate()
         time.sleep(0.1)
         Mouse.click_client(self.hwnd, x, y, method='message')

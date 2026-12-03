@@ -6,9 +6,12 @@ env/
 # PyInstaller 打包临时文件
 build/
 dist/
-*.spec
 *.pyc
 __pycache__/
+
+# 备份与实机截图素材（体积大，不入库）
+_backup/
+Pic/
 
 # 系统文件
 .DS_Store
