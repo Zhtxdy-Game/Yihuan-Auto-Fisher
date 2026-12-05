@@ -22,7 +22,3 @@ HUMANIZER_LEVEL = "light"   # off / light / medium
 
 # ---------- 日志 ----------
 LOG_TO_FILE = True          # 是否写 logs/autofish.log
-
-# ---------- 鸣潮周常 ----------
-SKIP_MAX_CHECK = False      # 跳过「游历值已达到上限」判断
-                            # 测试流程时可临时设 True，正式使用应为 False

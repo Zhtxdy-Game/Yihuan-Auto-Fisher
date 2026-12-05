@@ -20,7 +20,7 @@ import cv2
 from core.scaling import ScaleProfile
 from core.templates import TemplateSet
 from core.vision import find_green_bar, match_template_multi_scale
-from game.yihuan.fisher import Fisher
+from yihuan.fisher import Fisher
 
 
 def diagnose(path):

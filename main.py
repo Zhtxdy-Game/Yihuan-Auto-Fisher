@@ -14,7 +14,7 @@ _ROOT = os.path.dirname(os.path.abspath(__file__))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from game.yihuan.ui import main
+from yihuan.ui import main
 
 
 if __name__ == "__main__":

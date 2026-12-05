@@ -35,7 +35,7 @@ def build():
 
 def export_templates():
     """把模板复制到 exe 同级，方便用户直接替换"""
-    source = os.path.join(_ROOT, "game", "yihuan", "templates")
+    source = os.path.join(_ROOT, "yihuan", "templates")
     target = os.path.join(_APP_DIR, "templates")
 
     if not os.path.isdir(_APP_DIR):

@@ -23,7 +23,7 @@ import numpy as np
 from core.scaling import ScaleProfile
 from core.screencap import capture
 from core.winutil import find_window_by_process_name, get_window_client_size, set_dpi_aware
-from game.yihuan.fisher import Fisher
+from yihuan.fisher import Fisher
 
 GREEN = (0, 255, 0)
 YELLOW = (0, 215, 255)

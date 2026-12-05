@@ -8,7 +8,7 @@ from core.screencap import capture
 from core.templates import TemplateSet
 from core.vision import find_green_bar, match_template_multi_scale, find_template
 from core.winutil import get_window_client_size
-from game.yihuan.controller import YihuanController
+from yihuan.controller import YihuanController
 
 VK_F = 0x46
 VK_ESC = 0x1B

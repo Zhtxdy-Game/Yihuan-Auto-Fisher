@@ -25,7 +25,7 @@ from core.winutil import (
     get_window_client_size,
     set_dpi_aware,
 )
-from game.yihuan.fisher import Fisher
+from yihuan.fisher import Fisher
 
 # 进程 DPI 感知必须在创建 Tk 之前设置，否则 GetClientRect 拿到的是缩放后的逻辑像素
 set_dpi_aware()
