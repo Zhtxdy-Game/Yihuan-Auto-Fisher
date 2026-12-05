@@ -7,7 +7,7 @@ a = Analysis(
     ['main.py'],
     pathex=['.'],
     binaries=[],
-    datas=[('templates', 'templates')],
+    datas=[('game/yihuan/templates', 'game/yihuan/templates')],
     hiddenimports=['dxcam'],
     hookspath=[],
     hooksconfig={},

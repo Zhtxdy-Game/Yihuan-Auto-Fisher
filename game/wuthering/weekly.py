@@ -339,19 +339,19 @@ class WuWaWeekly:
                 if not config.SKIP_MAX_CHECK and self.has_reached_max(frame):
                     logger.info("本周游历值已达到上限，停止")
                     return False
-                logger.info("开始界面 → 点开始游戏")
+                logger.debug("开始界面 → 点开始游戏")
                 self._click("start_game")
                 self._need_bless = True
                 time.sleep(1.0)
 
             elif state == STATE_TARGET:
-                logger.info("阶段目标 → 确认")
+                logger.debug("阶段目标 → 确认")
                 self._click("target_confirm")
                 time.sleep(1.0)
 
             elif state == STATE_MAIN:
                 if self._need_bless:
-                    logger.info("新阶段开始 → 使用祝福")
+                    logger.debug("新阶段开始 → 使用祝福")
                     self._use_blessing()
                     self._need_bless = False
                 else:
@@ -360,7 +360,7 @@ class WuWaWeekly:
 
             elif state == STATE_RECRUIT:
                 index, x, y = self._pick_best_card(frame)
-                logger.info("征聘 → 选第 %d 张" % (index + 1))
+                logger.debug("征聘 → 选第 %d 张" % (index + 1))
                 self.controller.click(x, y)
                 time.sleep(0.3)
                 self._click("recruit_confirm")
@@ -369,33 +369,33 @@ class WuWaWeekly:
             elif state == STATE_EVENT:
                 target = self._find_event_no(frame)
                 if target is not None:
-                    logger.info("奇遇 → 不感兴趣 (%d, %d)" % target)
+                    logger.debug("奇遇 → 不感兴趣 (%d, %d)" % target)
                     self.controller.click(target[0], target[1])
                 else:
-                    logger.info("奇遇 → 不感兴趣（模板未命中，用兜底坐标）")
+                    logger.debug("奇遇 → 不感兴趣（模板未命中，用兜底坐标）")
                     self._click("event_no")
                 time.sleep(0.4)
                 self._click("event_confirm")
                 time.sleep(0.7)
 
             elif state == STATE_STAGE:
-                logger.info("阶段结算 → 进入新阶段")
+                logger.debug("阶段结算 → 进入新阶段")
                 self._click("stage_next")
                 self._need_bless = True
                 time.sleep(1.2)
 
             elif state == STATE_SHOP:
-                logger.info("商店 → 关闭")
+                logger.debug("商店 → 关闭")
                 self._click("shop_close")
                 time.sleep(0.7)
 
             elif state == STATE_RESULT:
-                logger.info("结算结果 → 返回主页")
+                logger.debug("结算结果 → 返回主页")
                 self._click("result_home")
                 time.sleep(1.5)
 
             elif state == STATE_BLESS:
-                logger.info("祝福界面 → 确认")
+                logger.debug("祝福界面 → 确认")
                 self._click("bless_confirm")
                 time.sleep(0.7)
 

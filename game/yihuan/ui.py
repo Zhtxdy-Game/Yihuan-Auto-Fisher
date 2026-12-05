@@ -120,16 +120,14 @@ class FisherGUI:
 
     @staticmethod
     def _get_templates_dir():
+        # 本文件位于 <root>/game/yihuan/ui.py，模板在同目录的 templates/
+        local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
         if getattr(sys, "frozen", False):
-            # 优先用 exe 同级目录：用户想改模板直接替换 png 即可，不用拆包
-            base = os.path.dirname(sys.executable)
-            external = os.path.join(base, "templates")
+            # 打包后优先用 exe 同级目录，用户想改模板直接替换 png 即可
+            external = os.path.join(os.path.dirname(sys.executable), "templates")
             if os.path.isdir(external):
                 return external
-            # 兼容没外置模板的旧包
-            return os.path.join(sys._MEIPASS, "templates")
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        return os.path.join(base, "templates")
+        return local
 
     @staticmethod
     def _get_log_dir():

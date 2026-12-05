@@ -89,14 +89,13 @@ class WeeklyGUI:
 
     @staticmethod
     def _get_templates_dir():
+        # 本文件位于 <root>/game/wuthering/ui.py，模板在同目录的 templates/
+        local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
         if getattr(sys, "frozen", False):
-            base = os.path.dirname(sys.executable)
-            external = os.path.join(base, "templates", "wuthering")
+            external = os.path.join(os.path.dirname(sys.executable), "templates")
             if os.path.isdir(external):
                 return external
-            return os.path.join(sys._MEIPASS, "templates", "wuthering")
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        return os.path.join(base, "templates", "wuthering")
+        return local
 
     @staticmethod
     def _get_log_dir():

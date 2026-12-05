@@ -3,7 +3,7 @@
 用法：
     python main_wuthering.py
 """
-from ui.weekly_app import main
+from game.wuthering.ui import main
 
 if __name__ == "__main__":
     main()
