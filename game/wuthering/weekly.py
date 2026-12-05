@@ -20,6 +20,7 @@ import time
 import cv2
 import numpy as np
 
+import config
 from core.humanizer import Humanizer
 from core.logger import get_logger
 from core.screencap import capture
@@ -251,10 +252,13 @@ class WuWaWeekly:
             stuck = 0
 
             if state == STATE_START:
-                if self.has_reached_max(frame):
+                if not config.SKIP_MAX_CHECK and self.has_reached_max(frame):
                     logger.info("本周游历值已达到上限，停止")
                     return False
-                logger.debug("开始界面 → 点开始游戏")
+                if config.SKIP_MAX_CHECK:
+                    logger.debug("开始界面 → 点开始游戏（已跳过上限判断）")
+                else:
+                    logger.debug("开始界面 → 点开始游戏")
                 self._click("start_game")
                 self._need_bless = True
                 time.sleep(0.8)
