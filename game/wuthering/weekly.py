@@ -64,13 +64,13 @@ CLICK = {
     "target_confirm": (643, 474),
     "next_day":       (1140, 612),
     "bless_button":   (225, 577),
-    "bless_use":      (735, 474),   # 「使用祝福」按钮，待实机校准
+    "bless_use":      (171, 567),   # 左侧祝福卡片里的「使用祝福」
     "recruit_confirm": (957, 578),
     "recruit_skip":   (735, 578),
     "stage_next":     (785, 474),
     "shop_close":     (1060, 49),
-    "event_no":       (788, 400),
-    "event_confirm":  (960, 455),
+    "event_no":       (664, 342),   # 兜底值，正常走模板定位
+    "event_confirm":  (957, 450),
     "result_home":    (850, 607),
 }
 
@@ -112,7 +112,7 @@ class WuWaWeekly:
 
     # ---------- 模板 ----------
     def _load_templates(self):
-        for name in list(TEMPLATE_REGIONS) + ["ui_max"]:
+        for name in list(TEMPLATE_REGIONS) + ["ui_max", "ui_event_no"]:
             path = os.path.join(self.templates_dir, "%s_1280x720.png" % name)
             if not os.path.exists(path):
                 logger.warning("缺少模板 %s" % path)
@@ -174,7 +174,11 @@ class WuWaWeekly:
         return results
 
     def _pick_best_card(self, frame):
-        """品质优先，同品质取最左"""
+        """品质优先，同品质取最左
+
+        点击位置取卡片**上部**（名条区，y≈140）：
+        卡片中部大片文字是可点击的名词解释，点中会弹出「名词注释」面板把流程打断。
+        """
         cards = self._sample_cards(frame)
         logger.debug(
             "征聘卡片品质: %s" % " | ".join(
@@ -189,7 +193,29 @@ class WuWaWeekly:
                 best_index, best_rank = index, rank
 
         left, right = CARD_X[best_index]
-        return best_index, (left + right) // 2, 300
+        return best_index, (left + right) // 2, 140
+
+    def _find_event_no(self, frame):
+        """定位「你对此不感兴趣」选项
+
+        奇遇的选项数量与文字长度每次不同，布局会整体移动（实测同一选项在两个
+        界面里纵向差 60px、横向差 130px），固定坐标必然点空，必须按文字找。
+        """
+        template = self._templates.get("ui_event_no")
+        if template is None:
+            return None
+
+        roi = frame[150:520, 380:1250]
+        matched, loc, scale, conf = match_template_multi_scale(
+            roi, template, scales=[1.0], threshold=0.6
+        )
+        if not matched or loc is None:
+            return None
+
+        return (
+            380 + loc[0] + template.shape[1] // 2,
+            150 + loc[1] + template.shape[0] // 2,
+        )
 
     # ---------- 动作 ----------
     def _click(self, key):
@@ -256,21 +282,21 @@ class WuWaWeekly:
                     logger.info("本周游历值已达到上限，停止")
                     return False
                 if config.SKIP_MAX_CHECK:
-                    logger.debug("开始界面 → 点开始游戏（已跳过上限判断）")
+                    logger.info("开始界面 → 点开始游戏（已跳过上限判断）")
                 else:
-                    logger.debug("开始界面 → 点开始游戏")
+                    logger.info("开始界面 → 点开始游戏")
                 self._click("start_game")
                 self._need_bless = True
                 time.sleep(0.8)
 
             elif state == STATE_TARGET:
-                logger.debug("阶段目标 → 确认")
+                logger.info("阶段目标 → 确认")
                 self._click("target_confirm")
                 time.sleep(0.8)
 
             elif state == STATE_MAIN:
                 if self._need_bless:
-                    logger.debug("新阶段开始 → 使用祝福")
+                    logger.info("新阶段开始 → 使用祝福")
                     self._use_blessing()
                     self._need_bless = False
                 else:
@@ -279,37 +305,42 @@ class WuWaWeekly:
 
             elif state == STATE_RECRUIT:
                 index, x, y = self._pick_best_card(frame)
-                logger.debug("征聘 → 选第 %d 张" % (index + 1))
+                logger.info("征聘 → 选第 %d 张" % (index + 1))
                 self.controller.click(x, y)
                 time.sleep(0.25)
                 self._click("recruit_confirm")
                 time.sleep(0.6)
 
             elif state == STATE_EVENT:
-                logger.debug("奇遇 → 不感兴趣")
-                self._click("event_no")
-                time.sleep(0.3)
+                target = self._find_event_no(frame)
+                if target is not None:
+                    logger.info("奇遇 → 不感兴趣 (%d, %d)" % target)
+                    self.controller.click(target[0], target[1])
+                else:
+                    logger.info("奇遇 → 不感兴趣（模板未命中，用兜底坐标）")
+                    self._click("event_no")
+                time.sleep(0.35)
                 self._click("event_confirm")
                 time.sleep(0.6)
 
             elif state == STATE_STAGE:
-                logger.debug("阶段结算 → 进入新阶段")
+                logger.info("阶段结算 → 进入新阶段")
                 self._click("stage_next")
                 self._need_bless = True
                 time.sleep(1.0)
 
             elif state == STATE_SHOP:
-                logger.debug("商店 → 关闭")
+                logger.info("商店 → 关闭")
                 self._click("shop_close")
                 time.sleep(0.6)
 
             elif state == STATE_RESULT:
-                logger.debug("结算结果 → 返回主页")
+                logger.info("结算结果 → 返回主页")
                 self._click("result_home")
                 time.sleep(1.2)
 
             elif state == STATE_BLESS:
-                logger.debug("祝福界面 → 确认")
+                logger.info("祝福界面 → 确认")
                 self._click("bless_confirm")
                 time.sleep(0.6)
 

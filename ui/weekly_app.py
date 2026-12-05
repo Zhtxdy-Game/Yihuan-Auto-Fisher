@@ -148,7 +148,7 @@ class WeeklyGUI:
         count_row.pack(fill="x")
         tk.Label(count_row, text="挑战把数：", font=fonts["normal"]).pack(side="left")
         self.entry_rounds = tk.Entry(count_row, width=6, font=fonts["normal"])
-        self.entry_rounds.insert(0, "2")
+        self.entry_rounds.insert(0, "3")
         self.entry_rounds.pack(side="left")
         tk.Label(count_row, text="把（每把到第 7 阶段）", font=fonts["small"], fg="gray").pack(
             side="left", padx=(self._scaled(3), 0))
